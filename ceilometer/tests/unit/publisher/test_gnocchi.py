@@ -911,6 +911,12 @@ class PublisherWorkflowTest(base.BaseTestCase,
                                              "aggregation_methods": [
                                                  "mean", "rate:mean"],
                                              "definition": mock.ANY}),
+            mock.call.archive_policy.create({"name": "ceilometer-volume-io",
+                                             "back_window": 0,
+                                             "aggregation_methods": [
+                                                 "mean", "rate:mean",
+                                                 "rate:sum"],
+                                             "definition": mock.ANY}),
             mock.call.archive_policy.create({"name": "ceilometer-high",
                                              "back_window": 0,
                                              "aggregation_methods": ["mean"],
