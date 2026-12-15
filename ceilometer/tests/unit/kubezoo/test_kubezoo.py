@@ -258,7 +258,8 @@ class DefinitionsTest(base.BaseTestCase):
     def setUp(self):
         super().setUp()
         self.conf = service.prepare_service([], [])
-        self.traits = extension.ExtensionManager('ceilometer.event.trait_plugin')
+        self.traits = extension.ExtensionManager(
+            'ceilometer.event.trait_plugin')
 
     def _notification(self, name):
         with open(os.path.join(HERE, 'data', name + '.json'), 'rb') as f:
