@@ -14,6 +14,8 @@
 # License for the specific language governing permissions and limitations
 # under the License.
 
+import ssl
+
 from oslo_log import log
 import prometheus_client as prom
 
@@ -21,16 +23,23 @@ LOG = log.getLogger(__name__)
 
 CEILOMETER_REGISTRY = prom.CollectorRegistry()
 
+TLS_VERSIONS = {
+    '1.2': ssl.TLSVersion.TLSv1_2,
+    '1.3': ssl.TLSVersion.TLSv1_3,
+}
+
 
 def export(prom_iface, prom_port, tls_cert=None, tls_key=None,
-           tls_client_ca=None):
+           tls_client_ca=None, tls_min_version=None, tls_max_version=None):
     prom.start_http_server(port=prom_port,
                            addr=prom_iface,
                            registry=CEILOMETER_REGISTRY,
                            certfile=tls_cert,
                            keyfile=tls_key,
                            client_cafile=tls_client_ca,
-                           client_auth_required=bool(tls_client_ca))
+                           client_auth_required=bool(tls_client_ca),
+                           tls_min_version=TLS_VERSIONS.get(tls_min_version),
+                           tls_max_version=TLS_VERSIONS.get(tls_max_version))
 
 
 def collect_metrics(samples):
@@ -81,8 +90,12 @@ def _gen_labels(sample):
     else:
         ctype = cNameShards[0]
 
-    labels['keys'].append(plugin)
-    labels['values'].append(pluginVal)
+    # GPU meters get their gpu and vgpu labels from the resource metadata
+    # further down, otherwise they would end up holding the resource id or
+    # things like gpu="used" for gpu.memory.used.
+    if plugin not in ('gpu', 'vgpu'):
+        labels['keys'].append(plugin)
+        labels['values'].append(pluginVal)
 
     labels['keys'].append("publisher")
     labels['values'].append("ceilometer")
@@ -94,21 +107,16 @@ def _gen_labels(sample):
         labels['keys'].append("counter")
         labels['values'].append(sample['counter_name'])
 
-    if sample.get('project_id'):
-        labels['keys'].append("project")
-        labels['values'].append(sample['project_id'])
-
-    if sample.get('project_name'):
-        labels['keys'].append("project_name")
-        labels['values'].append(sample['project_name'])
-
-    if sample.get('user_id'):
-        labels['keys'].append("user")
-        labels['values'].append(sample['user_id'])
-
-    if sample.get('user_name'):
-        labels['keys'].append("user_name")
-        labels['values'].append(sample['user_name'])
+    identity_labels = (('project_id', 'project'),
+                       ('project_name', 'project_name'),
+                       ('domain_id', 'domain'),
+                       ('domain_name', 'domain_name'),
+                       ('user_id', 'user'),
+                       ('user_name', 'user_name'))
+    for field, label in identity_labels:
+        if sample.get(field):
+            labels['keys'].append(label)
+            labels['values'].append(sample[field])
 
     if sample.get('counter_unit'):
         labels['keys'].append("unit")
@@ -135,10 +143,11 @@ def _gen_labels(sample):
             labels['keys'].append("resource_name")
             labels['values'].append(resource_metadata['name'])
 
-        for gpu_label in ('gpu_id', 'vgpu_id', 'mdev_id', 'gpu_name'):
-            if resource_metadata.get(gpu_label):
-                labels['keys'].append(gpu_label)
-                labels['values'].append(resource_metadata[gpu_label])
+        for key, label in (('gpu_id', 'gpu'), ('vgpu_id', 'vgpu'),
+                           ('mdev_id', 'mdev'), ('gpu_name', 'gpu_name')):
+            if resource_metadata.get(key):
+                labels['keys'].append(label)
+                labels['values'].append(resource_metadata[key])
 
         # NOTE(jwysogla): The prometheus_client library doesn't support
         # variable count of labels for the same metric. That's why the

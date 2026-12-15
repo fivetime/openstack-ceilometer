@@ -14,6 +14,8 @@
 # under the License.
 """Tests for ceilometer/polling/prom_exporter.py"""
 
+import copy
+import ssl
 from unittest import mock
 from unittest.mock import call
 
@@ -307,10 +309,10 @@ class TestPromExporter(base.BaseTestCase):
         manager.AgentManager(0, CONF)
 
         export.assert_has_calls([
-            call('127.0.0.1', 9101, None, None, None),
-            call('127.0.0.1', 9102, None, None, None),
-            call('::1', 9103, None, None, None),
-            call('localhost', 9104, None, None, None),
+            call('127.0.0.1', 9101, None, None, None, None, None),
+            call('127.0.0.1', 9102, None, None, None, None, None),
+            call('::1', 9103, None, None, None, None, None),
+            call('localhost', 9104, None, None, None, None, None),
         ])
 
     @mock.patch('ceilometer.polling.prom_exporter.export')
@@ -329,10 +331,10 @@ class TestPromExporter(base.BaseTestCase):
         manager.AgentManager(0, CONF)
 
         export.assert_has_calls([
-            call('127.0.0.1', 9101, None, None, None),
-            call('127.0.0.1', 9102, None, None, None),
-            call('::1', 9103, None, None, None),
-            call('localhost', 9104, None, None, None),
+            call('127.0.0.1', 9101, None, None, None, None, None),
+            call('127.0.0.1', 9102, None, None, None, None, None),
+            call('::1', 9103, None, None, None, None, None),
+            call('localhost', 9104, None, None, None, None, None),
         ])
 
     @mock.patch('ceilometer.polling.prom_exporter.export')
@@ -353,10 +355,13 @@ class TestPromExporter(base.BaseTestCase):
         manager.AgentManager(0, CONF)
 
         export.assert_has_calls([
-            call('127.0.0.1', 9101, "cert.pem", "key.pem", None),
-            call('127.0.0.1', 9102, "cert.pem", "key.pem", None),
-            call('::1', 9103, "cert.pem", "key.pem", None),
-            call('localhost', 9104, "cert.pem", "key.pem", None),
+            call('127.0.0.1', 9101, "cert.pem", "key.pem", None,
+                 '1.3', '1.3'),
+            call('127.0.0.1', 9102, "cert.pem", "key.pem", None,
+                 '1.3', '1.3'),
+            call('::1', 9103, "cert.pem", "key.pem", None, '1.3', '1.3'),
+            call('localhost', 9104, "cert.pem", "key.pem", None,
+                 '1.3', '1.3'),
         ])
 
     @mock.patch('ceilometer.polling.prom_exporter.export')
@@ -379,11 +384,63 @@ class TestPromExporter(base.BaseTestCase):
         manager.AgentManager(0, CONF)
 
         export.assert_has_calls([
-            call('127.0.0.1', 9101, "cert.pem", "key.pem", "ca.pem"),
-            call('127.0.0.1', 9102, "cert.pem", "key.pem", "ca.pem"),
-            call('::1', 9103, "cert.pem", "key.pem", "ca.pem"),
-            call('localhost', 9104, "cert.pem", "key.pem", "ca.pem"),
+            call('127.0.0.1', 9101, "cert.pem", "key.pem", "ca.pem",
+                 '1.3', '1.3'),
+            call('127.0.0.1', 9102, "cert.pem", "key.pem", "ca.pem",
+                 '1.3', '1.3'),
+            call('::1', 9103, "cert.pem", "key.pem", "ca.pem",
+                 '1.3', '1.3'),
+            call('localhost', 9104, "cert.pem", "key.pem", "ca.pem",
+                 '1.3', '1.3'),
         ])
+
+    @mock.patch('ceilometer.polling.prom_exporter.export')
+    def test_export_called_with_tls_versions(self, export):
+        CONF = service.prepare_service([], [])
+        CONF.set_override('enable_prometheus_exporter', True, group='polling')
+        CONF.set_override('prometheus_listen_addresses',
+                          ['127.0.0.1:9101'], group='polling')
+        CONF.set_override('prometheus_tls_enable', True, group='polling')
+        CONF.set_override('prometheus_tls_certfile', "cert.pem",
+                          group='polling')
+        CONF.set_override('prometheus_tls_keyfile', "key.pem",
+                          group='polling')
+        CONF.set_override('prometheus_tls_min_version', '1.2',
+                          group='polling')
+        CONF.set_override('prometheus_tls_max_version', '1.3',
+                          group='polling')
+        manager.AgentManager(0, CONF)
+
+        export.assert_called_once_with('127.0.0.1', 9101, "cert.pem",
+                                       "key.pem", None, '1.2', '1.3')
+
+    @mock.patch('ceilometer.polling.prom_exporter.export')
+    def test_export_ignores_tls_versions_without_tls(self, export):
+        CONF = service.prepare_service([], [])
+        CONF.set_override('enable_prometheus_exporter', True, group='polling')
+        CONF.set_override('prometheus_listen_addresses',
+                          ['127.0.0.1:9101'], group='polling')
+        CONF.set_override('prometheus_tls_enable', False, group='polling')
+        manager.AgentManager(0, CONF)
+
+        export.assert_called_once_with('127.0.0.1', 9101, None, None, None,
+                                       None, None)
+
+    def test_export_fails_if_min_version_greater_than_max(self):
+        CONF = service.prepare_service([], [])
+        CONF.set_override('enable_prometheus_exporter', True, group='polling')
+        CONF.set_override('prometheus_listen_addresses',
+                          ['127.0.0.1:9101'], group='polling')
+        CONF.set_override('prometheus_tls_enable', True, group='polling')
+        CONF.set_override('prometheus_tls_certfile', "cert.pem",
+                          group='polling')
+        CONF.set_override('prometheus_tls_keyfile', "key.pem",
+                          group='polling')
+        CONF.set_override('prometheus_tls_min_version', '1.3',
+                          group='polling')
+        CONF.set_override('prometheus_tls_max_version', '1.2',
+                          group='polling')
+        self.assertRaises(ValueError, manager.AgentManager, 0, CONF)
 
     @mock.patch('ceilometer.polling.prom_exporter.export')
     def test_export_fails_if_incomplete_tls(self, export):
@@ -421,7 +478,9 @@ class TestPromExporter(base.BaseTestCase):
             certfile='cert.pem',
             keyfile='key.pem',
             client_cafile='ca.pem',
-            client_auth_required=True)
+            client_auth_required=True,
+            tls_min_version=None,
+            tls_max_version=None)
 
     @mock.patch('ceilometer.polling.prom_exporter.prom.start_http_server')
     def test_export_without_client_ca_disables_client_auth(self,
@@ -434,7 +493,24 @@ class TestPromExporter(base.BaseTestCase):
             certfile='cert.pem',
             keyfile='key.pem',
             client_cafile=None,
-            client_auth_required=False)
+            client_auth_required=False,
+            tls_min_version=None,
+            tls_max_version=None)
+
+    @mock.patch('ceilometer.polling.prom_exporter.prom.start_http_server')
+    def test_export_maps_tls_versions(self, start_http_server):
+        prom_exporter.export('127.0.0.1', 9101, 'cert.pem', 'key.pem',
+                             None, '1.2', '1.3')
+        start_http_server.assert_called_once_with(
+            port=9101,
+            addr='127.0.0.1',
+            registry=prom_exporter.CEILOMETER_REGISTRY,
+            certfile='cert.pem',
+            keyfile='key.pem',
+            client_cafile=None,
+            client_auth_required=False,
+            tls_min_version=ssl.TLSVersion.TLSv1_2,
+            tls_max_version=ssl.TLSVersion.TLSv1_3)
 
     def test_collect_metrics(self):
         prom_exporter.collect_metrics(self.test_image_size)
@@ -567,6 +643,73 @@ class TestPromExporter(base.BaseTestCase):
                               'cirros2', 'server_group123']
         label3 = prom_exporter._gen_labels(self.test_image_size[0])
         self.assertDictEqual(label3, slabels3)
+
+    def test_gen_labels_identity_names(self):
+        sample = copy.deepcopy(self.test_image_size[0])
+        sample['project_name'] = 'admin'
+        sample['domain_id'] = 'default'
+        sample['domain_name'] = 'Default'
+
+        labels = prom_exporter._gen_labels(sample)
+
+        self.assertEqual(
+            ['image', 'publisher', 'type', 'counter', 'project',
+             'project_name', 'domain', 'domain_name', 'unit', 'resource',
+             'resource_name', 'server_group'],
+            labels['keys'])
+        self.assertEqual('admin', labels['values'][5])
+        self.assertEqual('default', labels['values'][6])
+        self.assertEqual('Default', labels['values'][7])
+
+    def test_gen_labels_gpu(self):
+        gpu_sample = {
+            'counter_name': 'gpu.memory.used',
+            'counter_unit': 'MiB',
+            'counter_volume': 1024,
+            'user_id': None,
+            'project_id': None,
+            'resource_id': 'GPU-12345678-1234-1234-1234-123456789abc',
+            'resource_metadata': {
+                'gpu_id': 'GPU-12345678-1234-1234-1234-123456789abc',
+                'gpu_name': 'NVIDIA A100',
+                'host': 'compute-0',
+            },
+        }
+        labels = prom_exporter._gen_labels(gpu_sample)
+        self.assertEqual(['publisher', 'type', 'counter', 'unit',
+                          'resource', 'vm_instance', 'gpu', 'gpu_name',
+                          'server_group'], labels['keys'])
+        found = dict(zip(labels['keys'], labels['values']))
+        self.assertEqual('GPU-12345678-1234-1234-1234-123456789abc',
+                         found['gpu'])
+
+    def test_gen_labels_vgpu(self):
+        vgpu_sample = {
+            'counter_name': 'vgpu.utilization',
+            'counter_unit': '%',
+            'counter_volume': 75,
+            'user_id': '6e7d71415cd5401cbe103829c9c5dec2',
+            'project_id': 'd965489b7f894cbda89cd2e25bfd85a0',
+            'resource_id': 'e536fff6-b20d-4aa5-ac2f-d15ac8b3af63-'
+                           'c3d4e5f6-a7b8-9012-cdef-123456789012',
+            'resource_metadata': {
+                'host': 'e0d297f5df3b62ec73c8d42b',
+                'mdev_id': 'c3d4e5f6-a7b8-9012-cdef-123456789012',
+                'gpu_id': 'GPU-12345678-1234-1234-1234-123456789abc',
+                'vgpu_id': 'vgpu-11111111-1111-1111-1111-111111111111',
+            },
+        }
+        labels = prom_exporter._gen_labels(vgpu_sample)
+        self.assertEqual(['publisher', 'type', 'counter', 'project',
+                          'user', 'unit', 'resource', 'vm_instance', 'gpu',
+                          'vgpu', 'mdev', 'server_group'], labels['keys'])
+        found = dict(zip(labels['keys'], labels['values']))
+        self.assertEqual('GPU-12345678-1234-1234-1234-123456789abc',
+                         found['gpu'])
+        self.assertEqual('vgpu-11111111-1111-1111-1111-111111111111',
+                         found['vgpu'])
+        self.assertEqual('c3d4e5f6-a7b8-9012-cdef-123456789012',
+                         found['mdev'])
 
     @mock.patch.object(prom_exporter.CEILOMETER_REGISTRY, 'unregister')
     def test_purge_stale_metrics_existing_metric(self, mock_unregister):
