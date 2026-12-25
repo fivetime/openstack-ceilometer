@@ -12,6 +12,7 @@
 # under the License.
 """Tests for ceilometer.meter.notifications"""
 import copy
+import os
 from unittest import mock
 
 import fixtures
@@ -473,6 +474,11 @@ class TestMeterProcessing(test.BaseTestCase):
         self.assertEqual("2013-07-29T06:51:34.472416+00:00", s1['timestamp'])
 
     def test_volume_usage_of_the_bundled_definitions(self):
+        # The bundled definitions alone, not the host's /etc/ceilometer.
+        bundled = os.path.join(os.path.dirname(notifications.__file__),
+                               os.pardir, 'data', 'meters.d')
+        self.CONF.set_override('meter_definitions_dirs',
+                               [os.path.abspath(bundled)], group='meter')
         self.handler.definitions = self.handler._load_definitions()
         payload = {'volume_id': 'e1d870e5-1c73-40cb-9d55-5b15cbfcaec2',
                    'tenant_id': '30be1fc9a03c4e94ab05c403a8a377f2',
