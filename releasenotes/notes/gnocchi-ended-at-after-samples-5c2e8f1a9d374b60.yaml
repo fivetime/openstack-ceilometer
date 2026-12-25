@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    The Gnocchi publisher ends a deleted resource one microsecond after its
+    delete event instead of exactly at it. A notification such as
+    ``volume.delete.end`` also yields a sample with the time of the event,
+    and Gnocchi reopens an ended resource that receives a measure which is
+    not older than its end, so a deleted volume could lose its ``ended_at``
+    again when Gnocchi processed that sample after the event.

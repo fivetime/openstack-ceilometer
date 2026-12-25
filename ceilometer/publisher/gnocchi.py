@@ -13,6 +13,7 @@
 # License for the specific language governing permissions and limitations
 # under the License.
 from collections import defaultdict
+import datetime
 import fnmatch
 import hashlib
 import itertools
@@ -650,8 +651,29 @@ class GnocchiPublisher(publisher.ConfigPublisherBase):
             return generated.isoformat()
         return str(generated)
 
+    @classmethod
+    def _end_time(cls, event):
+        """When a deleted resource ended: one microsecond after its event.
+
+        The notification that ends a resource can also yield a sample with
+        exactly the event's time, as volume.delete.end does for volume.size.
+        Gnocchi reopens an ended resource that receives a measure which is
+        not older than its end, so the end has to be later than that sample.
+        The result still depends on the event alone.
+        """
+        generated = getattr(event, 'generated', None)
+        if generated and not hasattr(generated, 'isoformat'):
+            try:
+                generated = datetime.datetime.fromisoformat(str(generated))
+            except ValueError:
+                return str(generated)
+        if not generated:
+            return cls._event_time(event)
+        return (generated +
+                datetime.timedelta(microseconds=1)).isoformat()
+
     def _delete_event(self, rd, event):
-        ended_at = self._event_time(event)
+        ended_at = self._end_time(event)
 
         resource = rd.event_attributes(event)
         associated_resources = rd.cfg.get('event_associated_resources', {})
