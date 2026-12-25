@@ -1,0 +1,16 @@
+---
+fixes:
+  - |
+    The Gnocchi publisher compares the cached attributes of a resource one
+    by one. A resource whose samples come from two sources with different
+    sets of attributes, such as a volume described by both OpenStack Block
+    Storage and OpenStack Compute, was updated in Gnocchi every time the
+    two alternated, although no attribute had changed.
+features:
+  - |
+    A metric in ``gnocchi_resources.yaml`` can set ``update_resource: false``.
+    Its samples are stored, and create a resource that Gnocchi does not know
+    yet, but never update the attributes of an existing resource. The four
+    ``volume.read.*`` and ``volume.write.*`` metrics set it, because
+    OpenStack Compute reports them with the project of the instance, which
+    is not always the project of the volume.

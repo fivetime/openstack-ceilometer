@@ -248,14 +248,21 @@ resources:
       snapshot.size:
       volume.snapshot.size:
       volume.backup.size:
+      # Compute reports these with the project and user of the instance,
+      # which an administrator may have attached to another project's
+      # volume; the volume's own notifications describe the resource.
       volume.read.requests:
         archive_policy_name: ceilometer-volume-io
+        update_resource: false
       volume.read.bytes:
         archive_policy_name: ceilometer-volume-io
+        update_resource: false
       volume.write.requests:
         archive_policy_name: ceilometer-volume-io
+        update_resource: false
       volume.write.bytes:
         archive_policy_name: ceilometer-volume-io
+        update_resource: false
       backup.size:
       volume.manage_existing.start:
       volume.manage_existing.end:
