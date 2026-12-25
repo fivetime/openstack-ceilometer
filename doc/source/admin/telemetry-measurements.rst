@@ -490,6 +490,29 @@ The following meters are collected for OpenStack Block Storage:
 | alth               |       |        | host     |          | service (1=up,  |
 |                    |       |        |          |          | 0=down)         |
 +--------------------+-------+--------+----------+----------+-----------------+
+| volume.read.reque\ | Cumul\| request| volume ID| Notifica\| Number of read  |
+| sts                | ative |        |          | tion     | requests of an  |
+|                    |       |        |          |          | attached volume |
++--------------------+-------+--------+----------+----------+-----------------+
+| volume.read.bytes  | Cumul\| B      | volume ID| Notifica\| Volume of reads |
+|                    | ative |        |          | tion     | of an attached  |
+|                    |       |        |          |          | volume          |
++--------------------+-------+--------+----------+----------+-----------------+
+| volume.write.requ\ | Cumul\| request| volume ID| Notifica\| Number of write |
+| ests               | ative |        |          | tion     | requests of an  |
+|                    |       |        |          |          | attached volume |
++--------------------+-------+--------+----------+----------+-----------------+
+| volume.write.bytes | Cumul\| B      | volume ID| Notifica\| Volume of writes|
+|                    | ative |        |          | tion     | of an attached  |
+|                    |       |        |          |          | volume          |
++--------------------+-------+--------+----------+----------+-----------------+
+
+The ``volume.read.*`` and ``volume.write.*`` meters come from the
+``volume.usage`` notification of OpenStack Compute, which a compute node
+emits for each attached volume when ``[DEFAULT] volume_usage_poll_interval``
+is set there and its virt driver reports volume usage. It is an unversioned
+notification, so ``[notifications] notification_format`` of OpenStack
+Compute must be ``unversioned`` or ``both``.
 
 OpenStack File Share
 ~~~~~~~~~~~~~~~~~~~~~~

@@ -134,6 +134,56 @@ metric:
       image_id: $.payload.glance_metadata[?key="image_id"].value
       instance_id: $.payload.volume_attachment[0].server_id
 
+  # Nova's volume usage of the volumes attached to instances
+  # ([DEFAULT] volume_usage_poll_interval on the compute nodes).
+  - name: 'volume.read.requests'
+    event_type: 'volume.usage'
+    type: 'cumulative'
+    unit: 'request'
+    volume: $.payload.reads
+    user_id: $.payload.user_id
+    project_id: $.payload.tenant_id
+    resource_id: $.payload.volume_id
+    metadata:
+      instance_id: $.payload.instance_id
+      availability_zone: $.payload.availability_zone
+
+  - name: 'volume.read.bytes'
+    event_type: 'volume.usage'
+    type: 'cumulative'
+    unit: 'B'
+    volume: $.payload.read_bytes
+    user_id: $.payload.user_id
+    project_id: $.payload.tenant_id
+    resource_id: $.payload.volume_id
+    metadata:
+      instance_id: $.payload.instance_id
+      availability_zone: $.payload.availability_zone
+
+  - name: 'volume.write.requests'
+    event_type: 'volume.usage'
+    type: 'cumulative'
+    unit: 'request'
+    volume: $.payload.writes
+    user_id: $.payload.user_id
+    project_id: $.payload.tenant_id
+    resource_id: $.payload.volume_id
+    metadata:
+      instance_id: $.payload.instance_id
+      availability_zone: $.payload.availability_zone
+
+  - name: 'volume.write.bytes'
+    event_type: 'volume.usage'
+    type: 'cumulative'
+    unit: 'B'
+    volume: $.payload.write_bytes
+    user_id: $.payload.user_id
+    project_id: $.payload.tenant_id
+    resource_id: $.payload.volume_id
+    metadata:
+      instance_id: $.payload.instance_id
+      availability_zone: $.payload.availability_zone
+
   - name: 'snapshot.size'
     event_type:
       - 'snapshot.exists'

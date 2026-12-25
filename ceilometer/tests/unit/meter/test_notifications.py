@@ -12,6 +12,7 @@
 # under the License.
 """Tests for ceilometer.meter.notifications"""
 import copy
+import os
 from unittest import mock
 
 import fixtures
@@ -471,6 +472,39 @@ class TestMeterProcessing(test.BaseTestCase):
         s1 = c[0].as_dict()
         self.assertEqual('compute.node.cpu.frequency', s1['name'])
         self.assertEqual("2013-07-29T06:51:34.472416+00:00", s1['timestamp'])
+
+    def test_volume_usage_of_the_bundled_definitions(self):
+        # The bundled definitions alone, not the host's /etc/ceilometer.
+        bundled = os.path.join(os.path.dirname(notifications.__file__),
+                               os.pardir, 'data', 'meters.d')
+        self.CONF.set_override('meter_definitions_dirs',
+                               [os.path.abspath(bundled)], group='meter')
+        self.handler.definitions = self.handler._load_definitions()
+        payload = {'volume_id': 'e1d870e5-1c73-40cb-9d55-5b15cbfcaec2',
+                   'tenant_id': '30be1fc9a03c4e94ab05c403a8a377f2',
+                   'user_id': 'e1d870e51c7340cb9d555b15cbfcaec2',
+                   'availability_zone': 'nova',
+                   'instance_id': 'bea70e51-c734-0cb9-d555-b15cbfcaec23',
+                   'last_refreshed': '2015-06-19 09:19:35',
+                   'reads': 1, 'read_bytes': 2,
+                   'writes': 3, 'write_bytes': 4}
+        notification = dict(NOTIFICATION, event_type='volume.usage',
+                            payload=payload)
+        samples = [s.as_dict()
+                   for s in self.handler.build_sample(notification)]
+        self.assertEqual(
+            {'volume.read.requests': ('request', 1),
+             'volume.read.bytes': ('B', 2),
+             'volume.write.requests': ('request', 3),
+             'volume.write.bytes': ('B', 4)},
+            {s['name']: (s['unit'], s['volume']) for s in samples})
+        for s in samples:
+            self.assertEqual('cumulative', s['type'])
+            self.assertEqual(payload['volume_id'], s['resource_id'])
+            self.assertEqual(payload['tenant_id'], s['project_id'])
+            self.assertEqual(payload['user_id'], s['user_id'])
+            self.assertEqual(payload['instance_id'],
+                             s['resource_metadata']['instance_id'])
 
     def test_default_metadata(self):
         cfg = yaml.dump(
