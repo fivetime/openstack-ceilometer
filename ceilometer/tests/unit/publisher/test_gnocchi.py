@@ -231,6 +231,10 @@ SNAPSHOT_TRANSFER_ACCEPT_END = models.Event(
 )
 
 
+def just_after(event):
+    return gnocchi.GnocchiPublisher._end_time(event)
+
+
 class PublisherTest(base.BaseTestCase):
 
     def setUp(self):
@@ -823,24 +827,24 @@ class PublisherWorkflowTest(base.BaseTestCase,
             mock.call.resource.search('instance_disk', search_params),
             mock.call.resource.update(
                 'instance', '9f9d01b9-4a58-4271-9e27-398b21ab20d1',
-                {'ended_at': INSTANCE_DELETE_START.generated}),
+                {'ended_at': just_after(INSTANCE_DELETE_START)}),
             mock.call.resource.update(
                 'instance_disk',
                 'b26268d6-8bb5-11e6-baff-00224d8226cd',
-                {'ended_at': INSTANCE_DELETE_START.generated}),
+                {'ended_at': just_after(INSTANCE_DELETE_START)}),
             mock.call.resource.update(
                 'instance_network_interface',
                 'b1c7544a-8bb5-11e6-850e-00224d8226cd',
-                {'ended_at': INSTANCE_DELETE_START.generated}),
+                {'ended_at': just_after(INSTANCE_DELETE_START)}),
             mock.call.resource.update(
                 'image', 'dc337359-de70-4044-8e2c-80573ba6e577',
-                {'ended_at': IMAGE_DELETE_START.generated}),
+                {'ended_at': just_after(IMAGE_DELETE_START)}),
             mock.call.resource.update(
                 'volume', '6cc6e7dd-d17d-460f-ae79-7e08a216ce96',
-                {'ended_at': VOLUME_DELETE_END.generated}),
+                {'ended_at': just_after(VOLUME_DELETE_END)}),
             mock.call.resource.update(
                 'network', '705e2c08-08e8-45cb-8673-5c5be955569b',
-                {'ended_at': FLOATINGIP_DELETE_END.generated})
+                {'ended_at': just_after(FLOATINGIP_DELETE_END)})
         ]
 
         self.publisher.publish_events([INSTANCE_DELETE_END,
@@ -912,8 +916,27 @@ class PublisherWorkflowTest(base.BaseTestCase,
         updates = [c for c in fakeclient.mock_calls
                    if c[0] == 'resource.update']
         self.assertEqual(
-            [{'ended_at': VOLUME_DELETE_END.generated}] * 2,
+            [{'ended_at': just_after(VOLUME_DELETE_END)}] * 2,
             [c[1][2] for c in updates])
+        # Gnocchi reopens an ended resource whose new measure is not older
+        # than its end, and volume.delete.end also yields a volume.size
+        # sample with the time of the event.
+        self.assertEqual('2016-11-28T13:42:15.484675',
+                         just_after(VOLUME_DELETE_END))
+        self.assertGreater(just_after(VOLUME_DELETE_END),
+                           VOLUME_DELETE_END.generated)
+
+    def test_end_time_of_other_event_times(self):
+        end_time = gnocchi.GnocchiPublisher._end_time
+        aware = datetime.datetime(2026, 12, 25, 6, 44, 30, 802860,
+                                  tzinfo=datetime.timezone.utc)
+        self.assertEqual('2026-12-25T06:44:30.802861+00:00',
+                         end_time(mock.Mock(generated=aware)))
+        self.assertEqual('2026-12-25T06:44:31',
+                         end_time(mock.Mock(
+                             generated='2026-12-25 06:44:30.999999')))
+        self.assertEqual('not a time',
+                         end_time(mock.Mock(generated='not a time')))
 
     @mock.patch('gnocchiclient.v1.client.Client')
     def test_an_event_without_a_time_ends_now(self, fakeclient_cls):
