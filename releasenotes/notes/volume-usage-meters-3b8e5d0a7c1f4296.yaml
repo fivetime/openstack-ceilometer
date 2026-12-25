@@ -1,0 +1,9 @@
+---
+features:
+  - |
+    The ``volume.read.requests``, ``volume.read.bytes``,
+    ``volume.write.requests`` and ``volume.write.bytes`` meters are built
+    from the ``volume.usage`` notification of OpenStack Compute, for each
+    volume attached to an instance, whatever the virt driver. The compute
+    nodes must set ``[DEFAULT] volume_usage_poll_interval`` and emit
+    unversioned notifications.
