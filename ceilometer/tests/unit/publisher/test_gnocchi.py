@@ -538,12 +538,99 @@ class PublisherTest(base.BaseTestCase):
             "Update event received on unexisting resource (%s), ignore it.",
             self.resource_id)
 
+    @mock.patch('ceilometer.publisher.gnocchi.GnocchiPublisher'
+                '._if_not_cached')
+    @mock.patch('ceilometer.publisher.gnocchi.GnocchiPublisher'
+                '.batch_measures')
+    def test_metric_that_does_not_update_its_resource(self, fake_batch,
+                                                      if_not_cached):
+        def volume_sample(name, project_id, metadata):
+            return sample.Sample(
+                name=name, unit='B', type=sample.TYPE_CUMULATIVE, volume=2,
+                user_id='test_user', project_id=project_id,
+                source='openstack', timestamp='2014-05-08 20:23:48.028195',
+                resource_id=self.resource_id, resource_metadata=metadata)
+
+        size = volume_sample('volume.size', 'owner', {'display_name': 'data'})
+        usage = volume_sample('volume.write.bytes', 'instance_project',
+                              {'instance_id': 'an_instance'})
+        d = gnocchi.GnocchiPublisher(self.conf.conf,
+                                     netutils.urlsplit("gnocchi://"))
+        d._already_checked_archive_policies = True
+        self.assertIs(False, d.metric_map['volume.write.bytes'].metrics[
+            'volume.write.bytes']['update_resource'])
+
+        d.publish_samples([size, usage])
+        if_not_cached.assert_called_once_with(
+            'volume', self.resource_id,
+            {'project_id': 'owner', 'display_name': 'data'})
+        measures = fake_batch.call_args[0][0][self.resource_id]
+        self.assertEqual({'volume.size', 'volume.write.bytes'}, set(measures))
+
+        # Alone, its samples update nothing, but can still create the
+        # resource that Gnocchi does not know.
+        if_not_cached.reset_mock()
+        d.publish_samples([usage])
+        if_not_cached.assert_not_called()
+        info = fake_batch.call_args[0][1][self.resource_id]
+        self.assertEqual({}, info['resource_extra'])
+        self.assertEqual({'project_id': 'instance_project',
+                          'instance_id': 'an_instance'},
+                         info['creation_extra'])
+        error = mock.Mock(message={
+            'detail': [{'original_resource_id': self.resource_id}]})
+        self.assertEqual(
+            [('volume', info['resource'], info['creation_extra'])],
+            d._extract_resources_from_error(
+                error, fake_batch.call_args[0][1]))
+
     def test_stable_resource_attributes_hash(self):
         url = netutils.urlsplit("gnocchi://")
         publisher = gnocchi.GnocchiPublisher(self.conf.conf, url)
-        attributes = {'hello': 'world', 'foo': 'bar'}
-        hash = publisher._hash_resource(attributes)
-        self.assertEqual(hash, publisher._hash_resource(attributes))
+        attributes = {'hello': 'world', 'foo': 'bar', 'metrics': {'a': 1}}
+        hashes = publisher._cacheable_attributes(attributes)
+        self.assertEqual(hashes, publisher._cacheable_attributes(attributes))
+        self.assertEqual({'hello', 'foo'}, set(hashes))
+        self.assertNotEqual(hashes['hello'], hashes['foo'])
+
+    @mock.patch('ceilometer.publisher.gnocchi.GnocchiPublisher'
+                '._update_resource')
+    def test_resource_cache_compares_each_attribute(self, update):
+        url = netutils.urlsplit("gnocchi://")
+        publisher = gnocchi.GnocchiPublisher(self.conf.conf, url)
+        store = {}
+        publisher.cache = mock.Mock()
+        publisher.cache.get.side_effect = store.get
+        publisher.cache.set.side_effect = store.__setitem__
+        described = {'project_id': 'p1', 'display_name': 'data'}
+        attached = {'project_id': 'p1', 'instance_id': 'i1'}
+
+        publisher._if_not_cached('volume', 'v1', described)
+        publisher._if_not_cached('volume', 'v1', attached)
+        self.assertEqual(
+            [mock.call('volume', 'v1', described),
+             mock.call('volume', 'v1', attached)], update.mock_calls)
+
+        # Two sources with different attributes no longer undo each other.
+        update.reset_mock()
+        for _ in range(3):
+            publisher._if_not_cached('volume', 'v1', described)
+            publisher._if_not_cached('volume', 'v1', attached)
+        update.assert_not_called()
+
+        moved = dict(attached, project_id='p2')
+        publisher._if_not_cached('volume', 'v1', moved)
+        update.assert_called_once_with('volume', 'v1', moved)
+        update.reset_mock()
+        publisher._if_not_cached('volume', 'v1', described)
+        update.assert_called_once_with('volume', 'v1', described)
+
+        # The single hash of an earlier release is a miss, once.
+        store['v2'] = 'f' * 128
+        update.reset_mock()
+        publisher._if_not_cached('volume', 'v2', described)
+        publisher._if_not_cached('volume', 'v2', described)
+        update.assert_called_once_with('volume', 'v2', described)
 
 
 class MockResponse(mock.NonCallableMock):

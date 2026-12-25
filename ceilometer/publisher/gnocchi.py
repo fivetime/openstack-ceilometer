@@ -438,10 +438,16 @@ class GnocchiPublisher(publisher.ConfigPublisherBase):
                 # available on all samples for a given metric, and because in
                 # some cases updating it would cause resource updates to occur
                 # every time a new user performs a request against a resource.
-                gnocchi_data[resource_id].setdefault(
-                    "resource_extra", {}).update({
-                        "project_id": sample.project_id,
-                        **rd.sample_attributes(sample)})
+                sample_extra = {"project_id": sample.project_id,
+                                **rd.sample_attributes(sample)}
+                info = gnocchi_data[resource_id]
+                info.setdefault("resource_extra", {})
+                info.setdefault("creation_extra", {}).update(sample_extra)
+                # A metric can decline to describe its resource: its
+                # samples then create a missing resource, but never update
+                # an existing one.
+                if rd.metrics[metric_name].get("update_resource", True):
+                    info["resource_extra"].update(sample_extra)
                 measures.setdefault(resource_id, {}).setdefault(
                     metric_name,
                     {"measures": [],
@@ -490,7 +496,8 @@ class GnocchiPublisher(publisher.ConfigPublisherBase):
                         for r in e.message['detail']}
         return [(resource_infos[rid]['resource_type'],
                  resource_infos[rid]['resource'],
-                 resource_infos[rid]['resource_extra'])
+                 resource_infos[rid].get(
+                     'creation_extra', resource_infos[rid]['resource_extra']))
                 for rid in resource_ids]
 
     def batch_measures(self, measures, resource_infos):
@@ -525,8 +532,9 @@ class GnocchiPublisher(publisher.ConfigPublisherBase):
                     del resource_infos[resource['id']]
                 else:
                     if self.cache and resource_extra:
-                        self.cache.set(resource['id'],
-                                       self._hash_resource(resource_extra))
+                        self.cache.set(
+                            resource['id'],
+                            self._cacheable_attributes(resource_extra))
 
             # NOTE(sileht): we have created missing resources/metrics,
             # now retry to post measures
@@ -550,16 +558,17 @@ class GnocchiPublisher(publisher.ConfigPublisherBase):
 
     def _if_not_cached(self, resource_type, res_id, resource_extra):
         if self.cache:
-            attribute_hash = self._hash_resource(resource_extra)
-            if self._resource_cache_diff(res_id, attribute_hash):
+            attributes = self._cacheable_attributes(resource_extra)
+            if self._resource_cache_diff(res_id, attributes):
                 with self._gnocchi_resource_lock[res_id]:
                     # NOTE(luogangyi): there is a possibility that the
                     # resource was already built in cache by another
                     # ceilometer-notification-agent when we get the lock here.
-                    if self._resource_cache_diff(res_id, attribute_hash):
+                    if self._resource_cache_diff(res_id, attributes):
                         self._update_resource(resource_type, res_id,
                                               resource_extra)
-                        self.cache.set(res_id, attribute_hash)
+                        self.cache.set(res_id, {
+                            **self._cached_attributes(res_id), **attributes})
                     else:
                         LOG.debug('Resource cache hit for %s', res_id)
                 self._gnocchi_resource_lock.pop(res_id, None)
@@ -569,16 +578,29 @@ class GnocchiPublisher(publisher.ConfigPublisherBase):
             self._update_resource(resource_type, res_id, resource_extra)
 
     @staticmethod
-    def _hash_resource(resource):
-        data = {k: v for k, v in resource.items() if k != 'metrics'}
-        payload = json.dumps(data, sort_keys=True, separators=(',', ':'))
+    def _hash_attribute(value):
+        payload = json.dumps(value, sort_keys=True, separators=(',', ':'))
         return hashlib.blake2b(
-            payload.encode(), usedforsecurity=False
+            payload.encode(), digest_size=16, usedforsecurity=False
         ).hexdigest()
 
-    def _resource_cache_diff(self, key, attribute_hash):
-        cached_hash = self.cache.get(key)
-        return not cached_hash or cached_hash != attribute_hash
+    @classmethod
+    def _cacheable_attributes(cls, resource):
+        # One hash for each attribute, so that samples which carry
+        # different sets of attributes for the same resource do not look
+        # like a change of the attributes they have in common.
+        return {k: cls._hash_attribute(v) for k, v in resource.items()
+                if k != 'metrics'}
+
+    def _cached_attributes(self, key):
+        cached = self.cache.get(key)
+        # Anything else is the single hash an earlier release stored.
+        return cached if isinstance(cached, dict) else {}
+
+    def _resource_cache_diff(self, key, attributes):
+        cached = self._cached_attributes(key)
+        return not cached or any(
+            cached.get(name) != value for name, value in attributes.items())
 
     def publish_events(self, events):
         for event in events:
