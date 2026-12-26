@@ -257,8 +257,19 @@ resources_update_operations = [
              "vip_address": {"type": "string", "min_length": 0,
                              "max_length": 255, "required": False},
              "provider": {"type": "string", "min_length": 0,
-                          "max_length": 255, "required": False}
+                          "max_length": 255, "required": False},
+             "flavor_id": {"type": "string", "min_length": 0,
+                           "max_length": 255, "required": False}
          }
+     }]},
+    {"desc": "add flavor_id to loadbalancer",
+     "type": "update_attribute_type",
+     "resource_type": "loadbalancer",
+     "data": [{
+         "op": "add",
+         "path": "/attributes/flavor_id",
+         "value": {"type": "string", "min_length": 0, "max_length": 255,
+                   "required": False}  # Not every load balancer has one
      }]},
     {"desc": "add dns_zone resource type",
      "type": "create_resource_type",

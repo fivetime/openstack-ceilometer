@@ -679,6 +679,10 @@
       fields: payload.vip_qos_policy_id
     vip_subnet_id:
       fields: payload.vip_subnet_id
+    provider:
+      fields: payload.provider
+    flavor_id:
+      fields: payload.flavor_id
 - event_type: 'alarm.*'
   traits:
     id:
