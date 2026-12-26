@@ -1,0 +1,14 @@
+---
+features:
+  - |
+    The ``loadbalancer`` resource type in Gnocchi has a new ``flavor_id``
+    attribute, so the history of a resource tells which flavor a load
+    balancer had at any time. The resource is now also created and updated
+    from the ``octavia.loadbalancer.create.end`` and
+    ``octavia.loadbalancer.update.end`` notifications rather than by
+    polling alone.
+upgrade:
+  - |
+    Run ``ceilometer-upgrade`` before the new ``gnocchi_resources.yaml`` is
+    used: Gnocchi rejects the ``flavor_id`` attribute until the
+    ``loadbalancer`` resource type has it.

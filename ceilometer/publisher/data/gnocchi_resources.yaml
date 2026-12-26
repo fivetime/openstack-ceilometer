@@ -337,9 +337,18 @@ resources:
       availability_zone: resource_metadata.availability_zone
       vip_address: resource_metadata.vip_address
       provider: resource_metadata.provider
+      flavor_id: resource_metadata.flavor_id
+    event_create: octavia.loadbalancer.create.end
+    event_update: octavia.loadbalancer.update.end
     event_delete: octavia.loadbalancer.delete.end
     event_attributes:
       id: resource_id
+      project_id: project_id
+      name: name
+      availability_zone: availability_zone
+      vip_address: vip_address
+      provider: provider
+      flavor_id: flavor_id
 
   - resource_type: volume_service
     metrics:
