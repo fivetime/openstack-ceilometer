@@ -375,6 +375,20 @@ resources_update_operations = [
                                                "required": False}
          }
      }]},
+    {"desc": "add launched_at to zun_container",
+     "type": "update_attribute_type",
+     "resource_type": "zun_container",
+     "data": [
+         {"op": "add", "path": "/attributes/launched_at",
+          "value": {"type": "datetime", "required": False}},
+     ]},
+    {"desc": "add launched_at to zun_capsule",
+     "type": "update_attribute_type",
+     "resource_type": "zun_capsule",
+     "data": [
+         {"op": "add", "path": "/attributes/launched_at",
+          "value": {"type": "datetime", "required": False}},
+     ]},
     {"desc": "add k8s_pod resource type",
      "type": "create_resource_type",
      "resource_type": "k8s_pod",

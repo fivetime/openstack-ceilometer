@@ -403,6 +403,10 @@ resources:
       container_type: resource_metadata.container_type
       status: resource_metadata.status
       server_group: resource_metadata.user_metadata.server_group
+      # When it last started, unset while it never has. Not the resource's
+      # own started_at, which is when it was created and began to hold what
+      # it holds. A restart moves it; the resource's history keeps the first.
+      launched_at: resource_metadata.started_at
     event_create: container.create.end
     event_delete: container.delete.end
     event_attributes: &zun_event_attributes
@@ -416,6 +420,7 @@ resources:
       container_type: container_type
       status: status
       server_group: server_group
+      launched_at: started_at
 
   - resource_type: zun_capsule
     metrics:

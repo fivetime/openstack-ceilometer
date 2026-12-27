@@ -20,7 +20,9 @@ import yaml
 from ceilometer.container import discovery
 from ceilometer.container import zun
 from ceilometer.event import converter
+from ceilometer import gnocchi_client
 from ceilometer.meter import notifications
+from ceilometer.publisher import gnocchi
 from ceilometer import service
 from ceilometer import zun_client
 
@@ -554,3 +556,72 @@ class ShippedGnocchiResourcesTest(base.BaseTestCase):
 
     def test_capsule_containers_are_not_defined_by_default(self):
         self.assertNotIn('zun_capsule_container', self.resources)
+
+
+class LaunchedAtTest(base.BaseTestCase):
+    """When an object last started, on its Gnocchi resource.
+
+    From what Zun sends to what is written, for both ways it arrives.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.conf = _conf()
+        with open('ceilometer/publisher/data/gnocchi_resources.yaml') as f:
+            self.rds = {r['resource_type']: gnocchi.ResourcesDefinition(
+                r, 'low', {}, mock.Mock())
+                for r in yaml.safe_load(f)['resources']
+                if r['resource_type'].startswith('zun_')}
+
+    def _from_event(self, kind, phase, **payload):
+        handler = notifications.ProcessMeterNotifications(self.conf,
+                                                          mock.Mock())
+        s, = [s for s in handler.build_sample(_notification(
+            '%s.%s.end' % (kind, phase), container_type=kind, **payload))
+            if s.name == kind + '.cpu']
+        return self.rds['zun_' + kind].sample_attributes(s)
+
+    def _from_poll(self, kind, **entry):
+        cls = {'container': zun.ContainerCpuPollster,
+               'capsule': zun.CapsuleCpuPollster}[kind]
+        pollster = cls(self.conf)
+        pollster._client = mock.Mock()
+        pollster._client.host_stats.return_value = {
+            'results': [_entry('x-1', kind, **entry)], 'unavailable': []}
+        s, = pollster.get_samples(
+            mock.Mock(), {}, [discovery.HostToRead('node-1', kind)])
+        return self.rds['zun_' + kind].sample_attributes(s)
+
+    def test_a_start_is_recorded_at_once(self):
+        for kind in ('container', 'capsule'):
+            self.assertEqual('2026-10-17T00:00:10+00:00',
+                             self._from_event(kind, 'start')['launched_at'])
+
+    def test_a_poll_records_it_when_the_start_was_lost(self):
+        for kind in ('container', 'capsule'):
+            self.assertEqual('2026-10-17T00:00:00+00:00',
+                             self._from_poll(kind)['launched_at'])
+
+    def test_never_started_has_none(self):
+        # Left out, not sent as null: what is there is then not undone.
+        self.assertNotIn('launched_at', self._from_event(
+            'container', 'create', status='Created', started_at=None))
+        self.assertNotIn('launched_at', self._from_poll(
+            'container', status='Created', started_at=None))
+
+    def test_a_capsule_starts_with_its_create(self):
+        event = converter.setup_events(self.conf, mock.Mock()).to_event(
+            'info', _notification('capsule.create.end',
+                                  container_type='capsule'))
+        self.assertEqual(
+            '2026-10-17T00:00:10',
+            self.rds['zun_capsule'].event_attributes(event)['launched_at'])
+
+    def test_the_resource_types_have_it(self):
+        for name in ('zun_container', 'zun_capsule'):
+            added = [d for op in gnocchi_client.resources_update_operations
+                     if op['type'] == 'update_attribute_type' and
+                     op['resource_type'] == name for d in op['data']]
+            self.assertIn({'op': 'add', 'path': '/attributes/launched_at',
+                           'value': {'type': 'datetime',
+                                     'required': False}}, added)

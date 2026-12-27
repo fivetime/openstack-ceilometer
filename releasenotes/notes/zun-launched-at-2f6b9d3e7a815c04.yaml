@@ -1,0 +1,15 @@
+---
+features:
+  - |
+    The Gnocchi resource types ``zun_container`` and ``zun_capsule`` have a
+    ``launched_at`` attribute: when the object last started, as Zun reports
+    it, from notifications and from polling. It is unset while the object has
+    never started, so a container that was created and never ran can be told
+    from one that did. A restart moves it; the first start is the earliest
+    value in the resource's history. The resource's own ``started_at`` and the
+    samples are unchanged.
+upgrade:
+  - |
+    Run ``ceilometer-upgrade`` before the notification agents use the new
+    ``gnocchi_resources.yaml``: Gnocchi refuses an attribute its resource type
+    does not have.

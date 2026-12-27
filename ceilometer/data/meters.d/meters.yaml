@@ -523,6 +523,8 @@ metric:
       runtime: $.payload.runtime
       status: $.payload.status
       container_type: $.payload.container_type
+      # When it last started; nothing before its first start.
+      started_at: $.payload.started_at
 
   - name: 'container.memory'
     event_type: *zun_container_events
