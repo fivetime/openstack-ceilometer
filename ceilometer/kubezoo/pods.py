@@ -15,11 +15,14 @@
 A pod is billed the way Fargate bills one, and the way a Nova instance is
 billed by its flavor: at its size, used or not. The size is what the
 scheduler set aside for it -- requests, which the policy layer keeps equal to
-limits, plus the RuntimeClass overhead -- worked out by kubezoo-metering, so
+limits, plus the RuntimeClass overhead -- worked out by kubemeter, so
 these pollsters only report it:
 
 - ``k8s.pod.cpu`` (vcpu), ``k8s.pod.memory`` (MB), ``k8s.pod.disk``
-  (GB of ephemeral storage), on Gnocchi's ``k8s_pod``.
+  (GB of ephemeral storage), on Gnocchi's ``k8s_pod``;
+- ``k8s.platform_pod.cpu``, ``.memory`` and ``.disk``, the same of the pods a
+  platform service runs for tenants, on ``k8s_platform_pod``. Apart, so that
+  a tenant's own pods and a service's can never be billed as each other.
 
 One point per pod per cycle, which CloudKitty sums per minute exactly as it
 does Zun's capsule.* (see the release note). A pod appears only while it is
@@ -30,7 +33,7 @@ with a measure at or after its ended_at -- so nothing is ever sampled then.
 
 A node that cannot be read costs only its own figures, with a warning naming
 it; a pod listed as unavailable (its namespace has no project yet) is
-skipped, and kubezoo-metering counts it.
+skipped, and kubemeter counts it.
 """
 
 from oslo_log import log
@@ -42,20 +45,21 @@ from ceilometer import sample
 
 LOG = log.getLogger(__name__)
 
-#: meter: (unit, allocation key)
+#: the meter's last part: (unit, allocation key)
 METERS = {
-    'k8s.pod.cpu': ('vcpu', 'cpu'),
-    'k8s.pod.memory': ('MB', 'memory_mb'),
-    'k8s.pod.disk': ('GB', 'ephemeral_storage_gb'),
+    'cpu': ('vcpu', 'cpu'),
+    'memory': ('MB', 'memory_mb'),
+    'disk': ('GB', 'ephemeral_storage_gb'),
 }
 
 #: Copied from an entry to the sample's metadata, named as the event meters
 #: name them, so that a resource's attributes are the same whichever wrote
 #: them last. Every one is the platform's, never the tenant's: they may
-#: decide a price (see kubezoo-metering's pkg/notify).
+#: decide a price (see kubemeter's pkg/notify).
 _METADATA_FIELDS = ('name', 'namespace', 'tenant_id', 'node', 'pool',
                     'runtime_class', 'qos_class', 'platform_workload',
-                    'owner_kind', 'owner_name', 'started_at')
+                    'owner_kind', 'owner_name', 'started_at',
+                    'platform_service')
 
 
 def metadata(conf, entry):
@@ -74,6 +78,7 @@ def metadata(conf, entry):
 
 class _PodPollster(plugin_base.PollsterBase):
     METER = None
+    GROUP = 'kubezoo'
 
     def __init__(self, conf):
         super().__init__(conf)
@@ -82,30 +87,32 @@ class _PodPollster(plugin_base.PollsterBase):
     @property
     def client(self):
         if self._client is None:
-            self._client = kubezoo_client.Client(self.conf)
+            self._client = kubezoo_client.Client(self.conf, self.GROUP)
         return self._client
 
     @property
     def default_discovery(self):
-        return 'kubezoo_nodes'
+        return self.GROUP + '_nodes'
 
     def _answer(self, manager, cache, resource):
         """The node's answer, read once per polling cycle for all meters."""
-        key = ('kubezoo', resource.node)
+        key = (self.GROUP, resource.node)
         if key not in cache:
             cache[key] = self.client.node_pods(resource.node)
-            discovery.heartbeat(manager, 'kubezoo.read.%s' % resource.node)
+            discovery.heartbeat(manager, '%s.read.%s' % (
+                self.GROUP, resource.node))
         return cache[key]
 
     def get_samples(self, manager, cache, resources):
-        unit, key = METERS[self.METER]
+        unit, key = METERS[self.METER.rpartition('.')[2]]
         for resource in resources or []:
             try:
                 answer = self._answer(manager, cache, resource)
             except Exception as exc:
-                LOG.warning('Could not read kubezoo node %(node)s: %(err)s',
-                            {'node': resource.node, 'err': exc})
-                cache[('kubezoo', resource.node)] = {'results': []}
+                LOG.warning('Could not read [%(group)s] node %(node)s: '
+                            '%(err)s', {'group': self.GROUP,
+                                        'node': resource.node, 'err': exc})
+                cache[(self.GROUP, resource.node)] = {'results': []}
                 continue
             for entry in answer.get('results') or []:
                 volume = (entry.get('allocation') or {}).get(key)
@@ -116,10 +123,11 @@ class _PodPollster(plugin_base.PollsterBase):
                     type=sample.TYPE_GAUGE,
                     unit=unit,
                     volume=volume,
-                    user_id=None,
+                    # Known only for a platform service's pods.
+                    user_id=entry.get('user_id'),
                     project_id=entry['project_id'],
                     resource_id=entry['pod_uid'],
-                    # When kubezoo-metering read its cache, not when this
+                    # When kubemeter read its cache, not when this
                     # agent asked.
                     timestamp=answer.get('sampled_at'),
                     resource_metadata=metadata(self.conf, entry))
@@ -138,3 +146,21 @@ class PodMemoryPollster(_PodPollster):
 class PodDiskPollster(_PodPollster):
     """k8s.pod.disk: the pod's ephemeral storage, GB."""
     METER = 'k8s.pod.disk'
+
+
+class PlatformPodCpuPollster(_PodPollster):
+    """k8s.platform_pod.cpu: the pod's vCPUs."""
+    METER = 'k8s.platform_pod.cpu'
+    GROUP = 'k8s_platform'
+
+
+class PlatformPodMemoryPollster(_PodPollster):
+    """k8s.platform_pod.memory: the pod's memory, MB."""
+    METER = 'k8s.platform_pod.memory'
+    GROUP = 'k8s_platform'
+
+
+class PlatformPodDiskPollster(_PodPollster):
+    """k8s.platform_pod.disk: the pod's ephemeral storage, GB."""
+    METER = 'k8s.platform_pod.disk'
+    GROUP = 'k8s_platform'

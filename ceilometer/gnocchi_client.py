@@ -390,6 +390,21 @@ resources_update_operations = [
                           "allocation_basis", "ended_by")
          }
      }]},
+    {"desc": "add k8s_platform_pod resource type",
+     "type": "create_resource_type",
+     "resource_type": "k8s_platform_pod",
+     "data": [{
+         "attributes": {
+             attr: {"type": "string", "min_length": 0, "max_length": 255,
+                    "required": False}
+             # platform_service: whose pod it is, e.g. "qinling". Not
+             # "service": every event has a trait of that name, its publisher.
+             for attr in ("platform_service", "name", "namespace", "node",
+                          "pool", "runtime_class", "qos_class", "owner_kind",
+                          "owner_name", "status", "allocation_basis",
+                          "ended_by")
+         }
+     }]},
 ]
 
 
