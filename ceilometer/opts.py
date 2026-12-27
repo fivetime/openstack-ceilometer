@@ -91,6 +91,7 @@ def list_opts():
         ]),
         ('event', ceilometer.event.converter.OPTS),
         ('incus', ceilometer.compute.virt.incus.inspector.OPTS),
+        ('k8s_platform', ceilometer.kubezoo_client.PLATFORM_OPTS),
         ('kubezoo', ceilometer.kubezoo_client.OPTS),
         ('ipmi', ceilometer.ipmi.pollsters.OPTS),
         ('meter', ceilometer.meter.notifications.OPTS),

@@ -1,0 +1,27 @@
+---
+features:
+  - |
+    Pods that a platform service runs for tenants on Kubernetes, such as the
+    workers of a function service, are metered on a Gnocchi resource type of
+    their own, ``k8s_platform_pod`` (created by ``ceilometer-upgrade``), with
+    the project and the user they run for and the service in
+    ``platform_service``. A second kubemeter
+    (github.com/fivetime/kubemeter) sends ``k8s.platform_pod.create.end``,
+    ``.exists``, ``.resize.end`` and ``.delete.end``, and answers the new
+    pollsters ``k8s.platform_pod.cpu``, ``.memory`` and ``.disk``, discovery
+    ``k8s_platform_nodes``. Configure it in ``[k8s_platform]``, with the same
+    options as ``[kubezoo]``; unset, nothing is polled.
+  - |
+    ``k8s.pod.exists``, which kubemeter sends for every running pod every few
+    minutes, now measures ``k8s.pod.cpu``, ``.memory`` and ``.disk``, so a pod
+    keeps being measured while the pollsters are down.
+  - |
+    ``ceilometer-kubezoo-reconcile --source k8s_platform`` ends
+    ``k8s_platform_pod`` resources whose delete notification was lost.
+  - |
+    ``ceilometer-kubezoo-reconcile`` no longer trusts one short answer. A pod
+    is taken for gone only if two readings half a minute apart both lack it;
+    one that was measured in the last five minutes is left open and the run
+    fails; and if more than ``--max-gone`` (20) pods, or more than half of
+    four or more, are gone at once, none of them is ended and the run fails.
+    ``--force`` ends them all the same, for a person who has checked.

@@ -83,24 +83,38 @@ def zun_reconcile():
 
 
 def kubezoo_reconcile():
-    """End the Gnocchi resources of kubezoo pods no longer billed."""
+    """End the Gnocchi resources of Kubernetes pods no longer billed."""
+    from ceilometer.kubezoo import reconcile
+    from ceilometer import kubezoo_client
     conf = cfg.ConfigOpts()
     conf.register_cli_opts([
         cfg.BoolOpt('dry-run', default=False,
                     help='List what would be ended without ending it.'),
+        cfg.StrOpt('source', default='kubezoo',
+                   choices=sorted(kubezoo_client.RESOURCE_TYPES),
+                   help='Whose pods: the configuration group naming the '
+                        'stats API to ask.'),
+        cfg.IntOpt('max-gone', default=reconcile.MAX_GONE, min=0,
+                   help='If more resources than this have no pod any more, '
+                        'end none of them and fail.'),
+        cfg.BoolOpt('force', default=False,
+                    help='End them however many they are. For a person who '
+                         'has checked that the pods are really gone.'),
     ])
     service.prepare_service(conf=conf)
     from ceilometer import gnocchi_client
-    from ceilometer.kubezoo import reconcile
-    from ceilometer import kubezoo_client
+    resource_type = kubezoo_client.RESOURCE_TYPES[conf.source]
     try:
-        ended = reconcile.reconcile(kubezoo_client.Client(conf),
+        ended = reconcile.reconcile(kubezoo_client.Client(conf, conf.source),
                                     gnocchi_client.get_gnocchiclient(conf),
-                                    dry_run=conf.dry_run)
+                                    resource_type=resource_type,
+                                    dry_run=conf.dry_run,
+                                    max_gone=conf.max_gone, force=conf.force)
     except reconcile.Incomplete as exc:
-        LOG.info('%d k8s_pod resource(s) ended', len(exc.ended))
+        LOG.info('%(n)d %(type)s resource(s) ended',
+                 {'n': len(exc.ended), 'type': resource_type})
         LOG.error('%s', exc)
         sys.exit(1)
-    LOG.info('%(n)d k8s_pod resource(s) %(verb)s', {
-        'n': len(ended),
+    LOG.info('%(n)d %(type)s resource(s) %(verb)s', {
+        'n': len(ended), 'type': resource_type,
         'verb': 'would be ended' if conf.dry_run else 'ended'})

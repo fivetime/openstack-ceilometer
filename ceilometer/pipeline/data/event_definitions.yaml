@@ -745,14 +745,19 @@
     allocation_basis:
       fields: payload.allocation_basis
 
-# kubezoo tenants' pods, sent by kubezoo-metering (github.com/fivetime/kubezoo-metering,
+# kubezoo tenants' pods, sent by kubemeter (github.com/fivetime/kubemeter,
 # whose pkg/notify defines the payload).
-- event_type: ['k8s.pod.*']
+- event_type: ['k8s.pod.*', 'k8s.platform_pod.*']
   traits:
     resource_id:
       fields: payload.pod_uid
     project_id:
       fields: payload.project_id
+    # Only a platform service's pods have the next two.
+    user_id:
+      fields: payload.user_id
+    platform_service:
+      fields: payload.platform_service
     tenant_id:
       fields: payload.tenant_id
     name:

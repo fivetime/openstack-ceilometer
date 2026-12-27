@@ -22,8 +22,10 @@ from stevedore import extension
 import ujson
 import yaml
 
+from ceilometer.cmd import storage
 from ceilometer import declarative
 from ceilometer.event import converter
+from ceilometer import gnocchi_client
 from ceilometer.kubezoo import discovery
 from ceilometer.kubezoo import pods
 from ceilometer.kubezoo import reconcile
@@ -37,9 +39,9 @@ HERE = os.path.dirname(__file__)
 PKG = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 
 
-def _conf(endpoint='http://kubezoo-metering:8090'):
+def _conf(endpoint='http://kubemeter:8090', group='kubezoo'):
     conf = service.prepare_service([], [])
-    conf.set_override('stats_endpoint', endpoint, group='kubezoo')
+    conf.set_override('stats_endpoint', endpoint, group=group)
     return conf
 
 
@@ -76,7 +78,7 @@ class ClientTest(base.BaseTestCase):
         self.assertRaises(ValueError, kubezoo_client.Client, _conf(None))
 
     def test_token_and_paths(self):
-        conf = _conf('http://kubezoo-metering:8090/')
+        conf = _conf('http://kubemeter:8090/')
         token = self.create_tempfiles([('token', 's3cret\n')])[0]
         conf.set_override('stats_token_file', token, group='kubezoo')
         client = kubezoo_client.Client(conf)
@@ -87,7 +89,7 @@ class ClientTest(base.BaseTestCase):
         self.assertEqual(['a'], client.nodes())
         client.node_pods('node/with slash')
         self.assertEqual(
-            'http://kubezoo-metering:8090/v1/nodes/node%2Fwith%20slash/pods',
+            'http://kubemeter:8090/v1/nodes/node%2Fwith%20slash/pods',
             client.session.get.call_args.args[0])
 
     def test_an_error_is_raised_not_read_as_empty(self):
@@ -96,6 +98,21 @@ class ClientTest(base.BaseTestCase):
         client.session.get.return_value.raise_for_status.side_effect = (
             RuntimeError('503 caches not synced yet'))
         self.assertRaises(RuntimeError, client.pods)
+
+
+    def test_each_source_is_asked_at_its_own_endpoint(self):
+        conf = _conf('http://tenants:8090')
+        conf.set_override('stats_endpoint', 'http://platform:8090',
+                          group='k8s_platform')
+        self.assertEqual('http://tenants:8090',
+                         kubezoo_client.Client(conf).endpoint)
+        self.assertEqual('http://platform:8090',
+                         kubezoo_client.Client(conf, 'k8s_platform').endpoint)
+
+    def test_the_error_names_the_source_not_configured(self):
+        e = self.assertRaises(ValueError, kubezoo_client.Client, _conf(),
+                              'k8s_platform')
+        self.assertIn('[k8s_platform]', str(e))
 
 
 class DiscoveryTest(base.BaseTestCase):
@@ -116,6 +133,21 @@ class DiscoveryTest(base.BaseTestCase):
         beats = [c.args[0] for c in manager.heartbeat.call_args_list]
         self.assertEqual(['kubezoo.nodes', 'kubezoo.listed.n1',
                           'kubezoo.listed.n2'], beats)
+
+
+    def test_platform_nodes_have_their_own_heartbeat(self):
+        d = discovery.PlatformNodesDiscovery(_conf(group='k8s_platform'))
+        d._client = mock.Mock()
+        d._client.nodes.return_value = ['n1']
+        manager = mock.Mock()
+        self.assertEqual([discovery.NodeToRead('n1')], d.discover(manager))
+        self.assertEqual(['k8s_platform.nodes', 'k8s_platform.listed.n1'],
+                         [c.args[0] for c in
+                          manager.heartbeat.call_args_list])
+
+    def test_one_source_alone_does_not_turn_on_the_other(self):
+        self.assertEqual([], discovery.PlatformNodesDiscovery(
+            _conf()).discover(mock.Mock()))
 
 
 class PollsterTest(base.BaseTestCase):
@@ -167,6 +199,42 @@ class PollsterTest(base.BaseTestCase):
         self.assertIn('incus-node-05', warn.call_args.args[1]['node'])
 
 
+    def _platform(self, cls, cache=None, manager=None):
+        answer = {'sampled_at': '2026-11-01T11:00:00.000000Z', 'results': [
+            {'pod_uid': 'fn', 'project_id': 'p' * 32, 'user_id': 'u' * 32,
+             'platform_service': 'qinling', 'phase': 'Running',
+             'allocation': {'cpu': 0.5, 'memory_mb': 256.0,
+                            'ephemeral_storage_gb': 1.0}}]}
+        p = cls(self.conf)
+        p._client = mock.Mock()
+        p._client.node_pods.return_value = answer
+        return list(p.get_samples(manager or mock.Mock(),
+                                  {} if cache is None else cache,
+                                  [discovery.NodeToRead('incus-node-05')]))
+
+    def test_platform_pods_are_sampled_for_who_owns_them(self):
+        for cls, name, volume in [
+                (pods.PlatformPodCpuPollster, 'k8s.platform_pod.cpu', 0.5),
+                (pods.PlatformPodMemoryPollster, 'k8s.platform_pod.memory',
+                 256.0),
+                (pods.PlatformPodDiskPollster, 'k8s.platform_pod.disk', 1.0)]:
+            s, = self._platform(cls)
+            self.assertEqual((name, volume), (s.name, s.volume))
+            self.assertEqual(('p' * 32, 'u' * 32), (s.project_id, s.user_id))
+            self.assertEqual('qinling',
+                             s.resource_metadata['platform_service'])
+            self.assertEqual('k8s_platform_nodes',
+                             cls(self.conf).default_discovery)
+
+    def test_sources_sharing_a_node_do_not_share_an_answer(self):
+        cache, manager = {}, mock.Mock()
+        self._samples(pods.PodCpuPollster, cache)
+        s, = self._platform(pods.PlatformPodCpuPollster, cache, manager)
+        self.assertEqual('fn', s.resource_id)
+        self.assertEqual('k8s_platform.read.incus-node-05',
+                         manager.heartbeat.call_args.args[0])
+
+
 NOW = datetime.datetime(2026, 11, 1, 12, 0, tzinfo=datetime.UTC)
 OLD = '2026-11-01T08:00:00+00:00'
 
@@ -195,6 +263,9 @@ class ReconcileTest(base.BaseTestCase):
         self.gnocchi.metric.get_measures.return_value = [
             ['2026-11-01T09:00:00+00:00', 60.0, 1.0],
             ['2026-11-01T09:41:00+00:00', 60.0, 1.0]]
+        p = mock.patch('time.sleep')
+        self.sleep = p.start()
+        self.addCleanup(p.stop)
 
     def _run(self, **kw):
         return reconcile.reconcile(self.kubezoo, self.gnocchi, now=NOW, **kw)
@@ -242,16 +313,121 @@ class ReconcileTest(base.BaseTestCase):
 
     def test_one_failure_does_not_stop_the_rest(self):
         self.open = [_resource('gone'), _resource('finished')]
-        self.gnocchi.resource.update.side_effect = [Exception('400'), None]
+        self.gnocchi.resource.update.side_effect = (
+            lambda _type, rid, _update: {'finished': None}[rid])
         e = self.assertRaises(reconcile.Incomplete, self._run)
         self.assertEqual(['finished'], [rid for _, rid, _ in e.ended])
         self.assertIn('k8s_pod', str(e))
 
 
-class DefinitionsTest(base.BaseTestCase):
-    """The package's own definitions read kubezoo-metering's own bytes.
+    def test_missing_from_one_reading_only_is_left(self):
+        full = self.kubezoo.pods.return_value
+        self.kubezoo.pods.side_effect = [
+            full, full + [{'pod_uid': 'late', 'billing': True}]]
+        self.open = [_resource('late')]
+        self.assertEqual([], self._run())
+        self.sleep.assert_called_once()
 
-    data/ is generated by kubezoo-metering (hack/ceilometer/fromgo), so a
+    def test_nothing_missing_is_read_once(self):
+        self.open = [_resource('running'), _resource('finished')]
+        self._run()
+        self.kubezoo.pods.assert_called_once_with()
+        self.sleep.assert_not_called()
+
+    def test_cannot_ask_again_ends_nothing(self):
+        self.open = [_resource('gone'), _resource('finished')]
+        self.kubezoo.pods.side_effect = [self.kubezoo.pods.return_value,
+                                         RuntimeError('503')]
+        self.assertRaises(RuntimeError, self._run)
+        self.gnocchi.resource.update.assert_not_called()
+
+    def test_not_listed_but_still_sampled_is_left_and_fails(self):
+        self.gnocchi.metric.get_measures.return_value = [
+            ['2026-11-01T11:57:00+00:00', 60.0, 1.0]]
+        self.open = [_resource('sampled'), _resource('finished')]
+        e = self.assertRaises(reconcile.Incomplete, self._run)
+        self.assertEqual(['finished'], [rid for _, rid, _ in e.ended])
+        self.assertIn('sampled', str(e))
+        self.assertEqual(1, self.gnocchi.resource.update.call_count)
+
+    def test_too_many_missing_ends_none_of_them(self):
+        self.open = ([_resource('finished')] +
+                     [_resource('running')] * 30 +
+                     [_resource('gone%d' % i) for i in range(21)])
+        e = self.assertRaises(reconcile.TooMany, self._run)
+        self.assertEqual(['finished'], [rid for _, rid, _ in e.ended])
+        self.assertEqual(1, self.gnocchi.resource.update.call_count)
+
+    def test_most_missing_ends_none_of_them(self):
+        self.open = ([_resource('running')] +
+                     [_resource('gone%d' % i) for i in range(3)])
+        self.assertRaises(reconcile.TooMany, self._run)
+        self.gnocchi.resource.update.assert_not_called()
+
+    def test_at_the_limits_they_are_ended(self):
+        self.open = ([_resource('running')] * 20 +
+                     [_resource('gone%d' % i) for i in range(20)])
+        self.assertEqual(20, len(self._run()))
+
+    def test_few_open_may_all_be_missing(self):
+        self.open = [_resource('gone%d' % i) for i in range(3)]
+        self.assertEqual(3, len(self._run()))
+
+    def test_max_gone_is_the_operators(self):
+        self.open = ([_resource('running')] * 5 + [_resource('g1'),
+                                                   _resource('g2')])
+        self.assertRaises(reconcile.TooMany, self._run, max_gone=1)
+
+    def test_force_ends_them_all(self):
+        self.open = [_resource('gone%d' % i) for i in range(21)]
+        self.assertEqual(21, len(self._run(force=True)))
+
+    def test_a_dry_run_is_refused_as_the_run_would_be(self):
+        self.open = [_resource('gone%d' % i) for i in range(21)]
+        self.assertRaises(reconcile.TooMany, self._run, dry_run=True)
+
+    def test_platform_pods(self):
+        self.open = [_resource('gone')]
+        self.assertEqual(
+            [('k8s_platform_pod', 'gone', '2026-11-01T09:41:00+00:00')],
+            self._run(resource_type='k8s_platform_pod'))
+        self.assertEqual(
+            'k8s_platform_pod',
+            self.gnocchi.resource.search.call_args.kwargs['resource_type'])
+        self.assertEqual('k8s_platform_pod',
+                         self.gnocchi.resource.update.call_args.args[0])
+
+
+class ReconcileCommandTest(base.BaseTestCase):
+
+    def _run(self, *argv):
+        with mock.patch('sys.argv', ['ceilometer-kubezoo-reconcile',
+                                     *argv]), \
+                mock.patch.object(kubezoo_client, 'Client') as client, \
+                mock.patch('ceilometer.gnocchi_client.get_gnocchiclient'), \
+                mock.patch.object(reconcile, 'reconcile',
+                                  return_value=[]) as run:
+            storage.kubezoo_reconcile()
+        return client.call_args.args[1], run.call_args.kwargs
+
+    def test_kubezoos_pods_unless_told(self):
+        group, kw = self._run()
+        self.assertEqual('kubezoo', group)
+        self.assertEqual({'resource_type': 'k8s_pod', 'dry_run': False,
+                          'max_gone': 20, 'force': False}, kw)
+
+    def test_the_platforms_pods(self):
+        group, kw = self._run('--source', 'k8s_platform', '--max-gone', '5',
+                              '--force', '--dry-run')
+        self.assertEqual('k8s_platform', group)
+        self.assertEqual({'resource_type': 'k8s_platform_pod',
+                          'dry_run': True, 'max_gone': 5, 'force': True}, kw)
+
+
+class DefinitionsTest(base.BaseTestCase):
+    """The package's own definitions read kubemeter's own bytes.
+
+    data/ is generated by kubemeter (hack/ceilometer/fromgo), so a
     change on either side that breaks the other fails here.
     """
 
@@ -282,6 +458,77 @@ class DefinitionsTest(base.BaseTestCase):
                            for s in md.to_samples(n))
         return out
 
+    def _resource_definition(self, resource_type):
+        with open(os.path.join(PKG, 'publisher', 'data',
+                               'gnocchi_resources.yaml')) as f:
+            cfg = [r for r in yaml.safe_load(f)['resources']
+                   if r['resource_type'] == resource_type][0]
+        return gnocchi.ResourcesDefinition(cfg, 'low', {}, self.traits)
+
+    def _exists(self, prefix, resource_type):
+        n = self._notification(prefix + '.exists')
+        made = self._samples(n)
+        self.assertEqual([prefix + '.cpu', prefix + '.disk',
+                          prefix + '.memory'], sorted(s.name for s in made))
+        rd = self._resource_definition(resource_type)
+        # Neither starts nor ends the resource: it only measures.
+        self.assertIsNone(rd.event_match(n['event_type']))
+        for s in made:
+            self.assertEqual(
+                timeutils.parse_isotime(n['payload']['occurred_at']),
+                timeutils.parse_isotime(s.timestamp))
+            self.assertEqual(n['payload']['started_at'],
+                             rd.sample_attributes(s)['started_at'])
+            self.assertIn(s.name, rd.cfg['metrics'])
+        return made, rd
+
+    def test_exists_measures(self):
+        self._exists('k8s.pod', 'k8s_pod')
+
+    def test_platform_exists_measures_for_its_owner(self):
+        made, rd = self._exists('k8s.platform_pod', 'k8s_platform_pod')
+        for s in made:
+            self.assertEqual('88887777666655554444333322221111', s.user_id)
+            self.assertEqual('qinling',
+                             rd.sample_attributes(s)['platform_service'])
+
+    def test_platform_pods_life(self):
+        create = self._notification('k8s.platform_pod.create.end')
+        delete = self._notification('k8s.platform_pod.delete.end')
+        conv = converter.setup_events(self.conf, self.traits)
+        rd = self._resource_definition('k8s_platform_pod')
+        self.assertEqual(gnocchi.EVENT_CREATE,
+                         rd.event_match(create['event_type']))
+        self.assertEqual(gnocchi.EVENT_DELETE,
+                         rd.event_match(delete['event_type']))
+        attrs = rd.event_attributes(conv.to_event('info', create))
+        want = {'id': 'pod_uid', 'project_id': 'project_id',
+                'user_id': 'user_id', 'platform_service': 'platform_service',
+                'namespace': 'namespace', 'node': 'node'}
+        for attr, field in want.items():
+            self.assertEqual(create['payload'][field], attrs[attr])
+        ujson.dumps(attrs)
+        ended = timeutils.parse_isotime(delete['payload']['ended_at'])
+        self.assertEqual(timeutils.normalize_time(ended),
+                         conv.to_event('info', delete).generated)
+        ends = self._samples(delete)
+        self.assertEqual(['k8s.platform_pod.lifetime'],
+                         [s.name for s in ends])
+        self.assertEqual(330.0, ends[0].volume)
+        self.assertLess(timeutils.parse_isotime(ends[0].timestamp), ended)
+
+    def test_the_resource_type_has_every_attribute_written(self):
+        made = {op['resource_type']: op['data'][0]['attributes']
+                for op in gnocchi_client.resources_update_operations
+                if op['type'] == 'create_resource_type'}
+        generic = {'id', 'project_id', 'user_id', 'started_at'}
+        for name in ('k8s_pod', 'k8s_platform_pod'):
+            cfg = self._resource_definition(name).cfg
+            self.assertLessEqual(
+                (set(cfg['attributes']) | set(cfg['event_attributes'])) -
+                generic, set(made[name]))
+            self.assertIn('ended_by', made[name])
+
     def test_one_pods_life(self):
         create = self._notification('k8s.pod.create.end')
         delete = self._notification('k8s.pod.delete.end')
@@ -294,7 +541,7 @@ class DefinitionsTest(base.BaseTestCase):
         self.assertEqual(timeutils.normalize_time(started), ce.generated)
         self.assertEqual(timeutils.normalize_time(ended), de.generated)
         traits = {t.name: t.value for t in ce.traits}
-        self.assertEqual(1.75, traits['cpu'])
+        self.assertEqual(create['payload']['allocation']['cpu'], traits['cpu'])
         self.assertEqual('True' if create['payload']['platform_workload']
                          else 'False', traits['platform_workload'])
 

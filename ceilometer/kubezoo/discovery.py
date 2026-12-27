@@ -12,13 +12,13 @@
 # under the License.
 """kubezoo's real nodes, to read billed pods from.
 
-As with Zun, discovery hands out nodes rather than pods: kubezoo-metering
+As with Zun, discovery hands out nodes rather than pods: kubemeter
 answers for a whole node in one call, so a node is the unit a polling agent
 asks about and the unit workload partitioning shares out -- a resource is
 partitioned by its string, which is the node's name.
 
 Only real nodes are listed. A pod on a virtual node is a Zun capsule, metered
-by the Zun pollsters as zun_capsule; kubezoo-metering leaves those out, so the
+by the Zun pollsters as zun_capsule; kubemeter leaves those out, so the
 two never count one pod.
 """
 
@@ -57,6 +57,9 @@ def heartbeat(manager, *names):
     - `kubezoo.listed.<node>`: the node was in that list;
     - `kubezoo.read.<node>`: its pods were read.
 
+    The platform's pods are reported the same under `k8s_platform`: one of
+    the two standing still must not hide behind the other.
+
     A no-op unless the agent has a heartbeat (heartbeat_socket_dir).
     """
     send = getattr(manager, 'heartbeat', None)
@@ -70,6 +73,9 @@ def heartbeat(manager, *names):
 class NodesDiscovery(plugin_base.DiscoveryBase):
     """kubezoo's real nodes."""
 
+    #: The configuration group, and what its heartbeats begin with.
+    GROUP = 'kubezoo'
+
     def __init__(self, conf):
         super().__init__(conf)
         self._client = None
@@ -77,14 +83,19 @@ class NodesDiscovery(plugin_base.DiscoveryBase):
     @property
     def client(self):
         if self._client is None:
-            self._client = kubezoo_client.Client(self.conf)
+            self._client = kubezoo_client.Client(self.conf, self.GROUP)
         return self._client
 
     def discover(self, manager, param=None):
-        # A deployment without kubezoo polls nothing and says nothing.
-        if not self.conf.kubezoo.stats_endpoint:
+        # A deployment without these pods polls nothing and says nothing.
+        if not self.conf[self.GROUP].stats_endpoint:
             return []
         nodes = self.client.nodes()
-        heartbeat(manager, 'kubezoo.nodes',
-                  *('kubezoo.listed.%s' % n for n in nodes))
+        heartbeat(manager, '%s.nodes' % self.GROUP,
+                  *('%s.listed.%s' % (self.GROUP, n) for n in nodes))
         return [NodeToRead(n) for n in nodes]
+
+
+class PlatformNodesDiscovery(NodesDiscovery):
+    """The nodes the platform services' pods may run on."""
+    GROUP = 'k8s_platform'

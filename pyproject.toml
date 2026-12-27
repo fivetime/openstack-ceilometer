@@ -99,6 +99,7 @@ manila_shares = "ceilometer.share.discovery:ShareDiscovery"
 zun_containers = "ceilometer.container.discovery:ContainersDiscovery"
 zun_capsules = "ceilometer.container.discovery:CapsulesDiscovery"
 zun_capsule_containers = "ceilometer.container.discovery:CapsuleContainersDiscovery"
+k8s_platform_nodes = "ceilometer.kubezoo.discovery:PlatformNodesDiscovery"
 kubezoo_nodes = "ceilometer.kubezoo.discovery:NodesDiscovery"
 
 [project.entry-points."ceilometer.discover.ipmi"]
@@ -228,6 +229,9 @@ local_node = "ceilometer.polling.discovery.localnode:LocalNodeDiscovery"
 "k8s.pod.cpu" = "ceilometer.kubezoo.pods:PodCpuPollster"
 "k8s.pod.memory" = "ceilometer.kubezoo.pods:PodMemoryPollster"
 "k8s.pod.disk" = "ceilometer.kubezoo.pods:PodDiskPollster"
+"k8s.platform_pod.cpu" = "ceilometer.kubezoo.pods:PlatformPodCpuPollster"
+"k8s.platform_pod.memory" = "ceilometer.kubezoo.pods:PlatformPodMemoryPollster"
+"k8s.platform_pod.disk" = "ceilometer.kubezoo.pods:PlatformPodDiskPollster"
 
 [project.entry-points."ceilometer.compute.virt"]
 incus = "ceilometer.compute.virt.incus.inspector:IncusInspector"
