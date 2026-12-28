@@ -476,7 +476,6 @@ resources:
       # Only the pollsters' samples carry this, already as text. Without it a
       # resource created by a sample before its create event never gets it,
       # because that event is then ignored as a duplicate.
-      platform_workload: resource_metadata.platform_workload
       owner_kind: resource_metadata.owner_kind
       owner_name: resource_metadata.owner_name
       status: resource_metadata.status
@@ -496,7 +495,6 @@ resources:
       pool: pool
       runtime_class: runtime_class
       qos_class: qos_class
-      platform_workload: platform_workload
       owner_kind: owner_kind
       owner_name: owner_name
       status: status
