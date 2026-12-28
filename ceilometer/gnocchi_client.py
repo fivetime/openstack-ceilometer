@@ -397,13 +397,16 @@ resources_update_operations = [
              attr: {"type": "string", "min_length": 0, "max_length": 255,
                     "required": False}
              # tenant_id is kubezoo's six-character id, not a project.
-             # platform_workload is "True"/"False": a trait has no bool.
              for attr in ("name", "namespace", "tenant_id", "node", "pool",
-                          "runtime_class", "qos_class", "platform_workload",
-                          "owner_kind", "owner_name", "status",
-                          "allocation_basis", "ended_by")
+                          "runtime_class", "qos_class", "owner_kind",
+                          "owner_name", "status", "allocation_basis",
+                          "ended_by")
          }
      }]},
+    {"desc": "remove platform_workload from k8s_pod",
+     "type": "update_attribute_type",
+     "resource_type": "k8s_pod",
+     "data": [{"op": "remove", "path": "/attributes/platform_workload"}]},
     {"desc": "add k8s_platform_pod resource type",
      "type": "create_resource_type",
      "resource_type": "k8s_platform_pod",
@@ -448,7 +451,7 @@ def upgrade_resource_types(conf):
             # Options are only used when adding/updating attributes.
             # Make a shallow copy of the new value type, and remove options
             # from the copy to make sure it isn't included in checks.
-            value = first_op['value'].copy()
+            value = first_op.get('value', {}).copy()
             value.pop('options', None)
             if (first_op['op'] == 'add'
                     and attrib in rt['attributes']

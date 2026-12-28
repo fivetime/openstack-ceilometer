@@ -57,16 +57,12 @@ METERS = {
 #: them last. Every one is the platform's, never the tenant's: they may
 #: decide a price (see kubemeter's pkg/notify).
 _METADATA_FIELDS = ('name', 'namespace', 'tenant_id', 'node', 'pool',
-                    'runtime_class', 'qos_class', 'platform_workload',
-                    'owner_kind', 'owner_name', 'started_at',
-                    'platform_service')
+                    'runtime_class', 'qos_class', 'owner_kind',
+                    'owner_name', 'started_at', 'platform_service')
 
 
 def metadata(conf, entry):
     meta = {k: entry.get(k) for k in _METADATA_FIELDS if k in entry}
-    # A string, as the event trait makes it: the attribute is a string.
-    if 'platform_workload' in meta:
-        meta['platform_workload'] = str(bool(meta['platform_workload']))
     meta['status'] = entry.get('phase')
     meta['allocation_basis'] = (entry.get('allocation') or {}).get('basis')
     # The tenant's metering.* labels, prefix stripped, as user_metadata --

@@ -1,0 +1,13 @@
+---
+upgrade:
+  - |
+    The ``platform_workload`` attribute of the ``k8s_pod`` Gnocchi resource
+    type is gone, with the event trait and the sample metadata behind it: the
+    platform no longer runs pods in tenants' namespaces, and kubemeter no
+    longer sends the field. ``ceilometer-upgrade`` removes the attribute, and
+    with it the values it had. A ``gnocchi_resources.yaml`` of your own that
+    still maps it must drop it first.
+fixes:
+  - |
+    ``ceilometer-upgrade`` no longer fails on an update that removes an
+    attribute from a Gnocchi resource type.

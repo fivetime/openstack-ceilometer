@@ -56,7 +56,7 @@ ANSWER = {
         'owner_kind': 'Deployment', 'owner_name': 'web',
         'node': 'incus-node-05', 'pool': '111111', 'pool_mismatch': False,
         'runtime_class': 'kata', 'qos_class': 'Guaranteed',
-        'platform_workload': False, 'phase': 'Running',
+        'phase': 'Running',
         'started_at': '2026-11-01T10:00:17.250000Z',
         'allocation': {'cpu': 1.75, 'memory_mb': 2208.0,
                        'ephemeral_storage_gb': 0.0, 'basis': 'scheduler'},
@@ -180,7 +180,6 @@ class PollsterTest(base.BaseTestCase):
             self.assertEqual('2026-11-01T11:00:00.000000Z', s.timestamp)
             md = s.resource_metadata
             self.assertEqual('Running', md['status'])
-            self.assertEqual('False', md['platform_workload'])
             self.assertEqual('kata', md['runtime_class'])
             self.assertEqual('scheduler', md['allocation_basis'])
             self.assertEqual({'cost-center': 'r-and-d'}, md['user_metadata'])
@@ -542,8 +541,6 @@ class DefinitionsTest(base.BaseTestCase):
         self.assertEqual(timeutils.normalize_time(ended), de.generated)
         traits = {t.name: t.value for t in ce.traits}
         self.assertEqual(create['payload']['allocation']['cpu'], traits['cpu'])
-        self.assertEqual('True' if create['payload']['platform_workload']
-                         else 'False', traits['platform_workload'])
 
         with open(os.path.join(PKG, 'publisher', 'data',
                                'gnocchi_resources.yaml')) as f:
@@ -554,8 +551,6 @@ class DefinitionsTest(base.BaseTestCase):
         self.assertEqual(create['payload']['pod_uid'], attrs['id'])
         self.assertEqual(timeutils.normalize_time(started).isoformat(),
                          attrs['started_at'])
-        self.assertEqual(traits['platform_workload'],
-                         attrs['platform_workload'])
         # What the Gnocchi client does with these. A datetime here makes it
         # raise, and the pod's resource is left to the samples to create.
         ujson.dumps(attrs)
@@ -569,8 +564,6 @@ class DefinitionsTest(base.BaseTestCase):
         for s in made:
             self.assertEqual(create['payload']['started_at'],
                              rd.sample_attributes(s)['started_at'])
-            # The attribute is a string, and a JSON bool would be refused.
-            self.assertNotIn('platform_workload', rd.sample_attributes(s))
         ends = self._samples(delete)
         self.assertEqual(['k8s.pod.lifetime'], [s.name for s in ends])
         self.assertEqual((ended - started).total_seconds(), ends[0].volume)
