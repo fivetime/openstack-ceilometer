@@ -102,6 +102,10 @@ zun_capsule_containers = "ceilometer.container.discovery:CapsuleContainersDiscov
 k8s_platform_nodes = "ceilometer.kubezoo.discovery:PlatformNodesDiscovery"
 kubezoo_nodes = "ceilometer.kubezoo.discovery:NodesDiscovery"
 
+[project.entry-points."ceilometer.discover.zun"]
+zun_container_records = "ceilometer.container.records:ContainerRecordsDiscovery"
+zun_capsule_records = "ceilometer.container.records:CapsuleRecordsDiscovery"
+
 [project.entry-points."ceilometer.discover.ipmi"]
 local_node = "ceilometer.polling.discovery.localnode:LocalNodeDiscovery"
 
@@ -155,6 +159,14 @@ local_node = "ceilometer.polling.discovery.localnode:LocalNodeDiscovery"
 "gpu.power.draw" = "ceilometer.compute.pollsters.gpu:GPUPowerDrawPollster"
 "gpu.encoder.utilization" = "ceilometer.compute.pollsters.gpu:GPUEncoderUtilizationPollster"
 "gpu.decoder.utilization" = "ceilometer.compute.pollsters.gpu:GPUDecoderUtilizationPollster"
+
+[project.entry-points."ceilometer.poll.zun"]
+"container.cpu" = "ceilometer.container.records:ContainerCpuRecordPollster"
+"container.memory" = "ceilometer.container.records:ContainerMemoryRecordPollster"
+"container.disk" = "ceilometer.container.records:ContainerDiskRecordPollster"
+"capsule.cpu" = "ceilometer.container.records:CapsuleCpuRecordPollster"
+"capsule.memory" = "ceilometer.container.records:CapsuleMemoryRecordPollster"
+"capsule.disk" = "ceilometer.container.records:CapsuleDiskRecordPollster"
 
 [project.entry-points."ceilometer.poll.ipmi"]
 "hardware.ipmi.temperature" = "ceilometer.ipmi.pollsters.sensor:TemperatureSensorPollster"

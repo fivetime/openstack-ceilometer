@@ -135,6 +135,33 @@ def metadata(conf, entry):
     return meta
 
 
+def sample_of(conf, kind, meter, entry, timestamp):
+    """The sample of one meter for one entry, or None if it has none.
+
+    The same for an entry Zun's API answered with and for one read from
+    the record zun-compute leaves on its node, so that both name a
+    resource and describe it alike.
+    """
+    sample_type, unit, volume_of = METERS[meter]
+    if entry.get('container_type') not in KINDS[kind]['types']:
+        return None
+    volume = volume_of(entry)
+    if volume is None:
+        return None
+    if meter in _ALLOCATIONS and entry.get('allocation_counts') is False:
+        return None
+    return sample.Sample(
+        name='%s.%s' % (KINDS[kind]['prefix'], meter),
+        type=sample_type,
+        unit=unit,
+        volume=volume,
+        user_id=entry.get('user_id'),
+        project_id=entry.get('project_id'),
+        resource_id=entry['uuid'],
+        timestamp=timestamp,
+        resource_metadata=metadata(conf, entry))
+
+
 class _ZunPollster(plugin_base.PollsterBase):
     KIND = None
     METER = None
@@ -164,9 +191,6 @@ class _ZunPollster(plugin_base.PollsterBase):
         return cache[key]
 
     def get_samples(self, manager, cache, resources):
-        kind = KINDS[self.KIND]
-        sample_type, unit, volume_of = METERS[self.METER]
-        name = '%s.%s' % (kind['prefix'], self.METER)
         for resource in resources or []:
             try:
                 answer = self._answer(manager, cache, resource)
@@ -183,25 +207,12 @@ class _ZunPollster(plugin_base.PollsterBase):
             entries = (list(answer.get('results') or []) +
                        list(answer.get('unavailable') or []))
             for entry in entries:
-                if entry.get('container_type') not in kind['types']:
-                    continue
-                volume = volume_of(entry)
-                if volume is None:
-                    continue
-                if (self.METER in _ALLOCATIONS and
-                        entry.get('allocation_counts') is False):
-                    continue
-                yield sample.Sample(
-                    name=name,
-                    type=sample_type,
-                    unit=unit,
-                    volume=volume,
-                    user_id=entry.get('user_id'),
-                    project_id=entry.get('project_id'),
-                    resource_id=entry['uuid'],
-                    timestamp=((entry.get('reading') or {}).get('timestamp')
-                               or entry.get('read_at')),
-                    resource_metadata=metadata(self.conf, entry))
+                found = sample_of(
+                    self.conf, self.KIND, self.METER, entry,
+                    ((entry.get('reading') or {}).get('timestamp')
+                     or entry.get('read_at')))
+                if found is not None:
+                    yield found
 
 
 def _pollster(kind, meter):
