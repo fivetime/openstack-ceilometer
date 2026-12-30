@@ -90,6 +90,86 @@ class ZunClientTest(base.BaseTestCase):
         self.assertEqual('container', client.api.service_type)
 
 
+    def _objects(self, key, uuids, more):
+        page = mock.Mock()
+        page.json.return_value = {
+            key: [{'uuid': u, 'project_id': 'p'} for u in uuids],
+            'next': 'http://zun/v1/%s?marker=x' % key if more else None}
+        return page
+
+    def test_every_container_of_every_project_page_after_page(self):
+        self.client.api.get.side_effect = [
+            self._objects('containers', ['a', 'b'], more=True),
+            self._objects('containers', ['c'], more=False)]
+
+        self.assertEqual(['a', 'b', 'c'],
+                         [c['uuid'] for c in self.client.containers()])
+        first, second = self.client.api.get.call_args_list
+        self.assertEqual('containers', first.args[0])
+        self.assertEqual({'all_projects': 1}, first.kwargs['params'])
+        self.assertEqual({'all_projects': 1, 'marker': 'b'},
+                         second.kwargs['params'])
+
+    def test_every_capsule_of_every_project_page_after_page(self):
+        self.client.api.get.side_effect = [
+            self._objects('capsules', ['a'], more=True),
+            self._objects('capsules', ['b'], more=False)]
+
+        self.assertEqual(['a', 'b'],
+                         [c['uuid'] for c in self.client.capsules()])
+        self.assertEqual('capsules', self.client.api.get.call_args.args[0])
+        self.assertEqual({'all_projects': 1, 'marker': 'a'},
+                         self.client.api.get.call_args.kwargs['params'])
+
+    def test_a_page_that_fails_fails_the_whole_list(self):
+        self.client.api.get.side_effect = [
+            self._objects('containers', ['a'], more=True),
+            RuntimeError('timed out')]
+
+        self.assertRaises(RuntimeError, self.client.containers)
+
+    def test_a_page_without_the_list_is_not_an_empty_list(self):
+        page = mock.Mock()
+        page.json.return_value = {'error': 'x'}
+        self.client.api.get.return_value = page
+
+        self.assertRaises(ValueError, self.client.capsules)
+
+    def _status(self, code):
+        self.client.api.get.return_value = mock.Mock(status_code=code)
+
+    def test_found_by_name(self):
+        self._status(200)
+
+        self.assertTrue(self.client.exists('container', 'u-1'))
+        call = self.client.api.get.call_args
+        self.assertEqual('containers/u-1', call.args[0])
+        self.assertEqual({'all_projects': 1}, call.kwargs['params'])
+        self.assertFalse(call.kwargs['raise_exc'])
+
+    def test_a_capsule_is_asked_for_among_capsules(self):
+        self._status(200)
+
+        self.assertTrue(self.client.exists('capsule', 'u-1'))
+        self.assertEqual('capsules/u-1',
+                         self.client.api.get.call_args.args[0])
+
+    def test_only_not_found_is_not_there(self):
+        self._status(404)
+        self.assertFalse(self.client.exists('container', 'u-1'))
+
+    def test_any_other_answer_is_no_answer(self):
+        for code in (403, 500, 503):
+            self._status(code)
+            self.assertRaises(RuntimeError, self.client.exists,
+                              'container', 'u-1')
+
+    def test_the_project_it_asks_as(self):
+        self.client.api.session.get_project_id.return_value = 'svc'
+
+        self.assertEqual('svc', self.client.project_id())
+
+
 class DiscoveryTest(base.BaseTestCase):
 
     def _discover(self, cls, param=None, conf=None):

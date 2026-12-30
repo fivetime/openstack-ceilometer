@@ -60,21 +60,31 @@ def upgrade():
 
 def zun_reconcile():
     """End the Gnocchi resources of Zun objects that no longer exist."""
+    from ceilometer.container import reconcile
     conf = cfg.ConfigOpts()
     conf.register_cli_opts([
         cfg.BoolOpt('dry-run', default=False,
                     help='List what would be ended without ending it.'),
+        cfg.IntOpt('max-gone', default=reconcile.MAX_GONE, min=0,
+                   help='If more resources than this are missing from Zun, '
+                        'end none of them and fail.'),
+        cfg.BoolOpt('force', default=False,
+                    help='End them however many they are. For a person who '
+                         'has checked that they are really gone.'),
     ])
     service.prepare_service(conf=conf)
-    from ceilometer.container import reconcile
     from ceilometer import gnocchi_client
     from ceilometer import zun_client
     try:
         ended = reconcile.reconcile(zun_client.Client(conf),
                                     gnocchi_client.get_gnocchiclient(conf),
-                                    dry_run=conf.dry_run)
+                                    dry_run=conf.dry_run,
+                                    max_gone=conf.max_gone, force=conf.force)
     except reconcile.Incomplete as exc:
         LOG.info('%d Zun resource(s) ended', len(exc.ended))
+        LOG.error('%s', exc)
+        sys.exit(1)
+    except reconcile.Unreliable as exc:
         LOG.error('%s', exc)
         sys.exit(1)
     LOG.info('%(n)d Zun resource(s) %(verb)s', {

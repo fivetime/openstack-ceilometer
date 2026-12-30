@@ -79,3 +79,50 @@ class Client:
             params['label'] = label
         return self.api.get(self._url('hosts/%s/stats' % host),
                             params=params).json()
+
+    def _everything(self, what):
+        """Every object of this kind in Zun's database, of every project.
+
+        Raises if any page fails or is not a list: part of a list would
+        make what is on the missing pages look deleted.
+        """
+        objects, marker = [], None
+        while True:
+            params = {'all_projects': 1}
+            if marker:
+                params['marker'] = marker
+            page = self.api.get(self._url(what), params=params).json()
+            if not isinstance(page.get(what), list):
+                raise ValueError('Zun answered for %s without a list' % what)
+            objects.extend(page[what])
+            if not page.get('next') or not page[what]:
+                return objects
+            marker = page[what][-1]['uuid']
+
+    def containers(self):
+        """Every standalone container, whatever its status or project."""
+        return self._everything('containers')
+
+    def capsules(self):
+        """Every capsule, whatever its status or project."""
+        return self._everything('capsules')
+
+    def exists(self, kind, uuid):
+        """Whether Zun has this object: False only if it says not found.
+
+        Zun also answers not found for what the asker may not see; the
+        caller has to know these credentials see every project.
+        """
+        params = {'all_projects': 1} if kind == 'container' else None
+        response = self.api.get(self._url('%ss/%s' % (kind, uuid)),
+                                params=params, raise_exc=False)
+        if response.status_code == 404:
+            return False
+        if response.status_code != 200:
+            raise RuntimeError('Zun answered %s for %s %s' % (
+                response.status_code, kind, uuid))
+        return True
+
+    def project_id(self):
+        """The project these credentials are scoped to."""
+        return self.api.session.get_project_id()

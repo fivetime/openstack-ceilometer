@@ -159,8 +159,8 @@ def reconcile(kubemeter, gnocchi, now=None, dry_run=False,
         raise TooMany(ended, failed + [(resource_type, r['id'], None)
                                        for r in gone])
     for resource in gone:
-        seen = _last_seen(gnocchi, resource)
-        if timeutils.parse_isotime(str(seen)) > began - SAMPLED:
+        seen, until = _last_seen(gnocchi, resource)
+        if until is not None and until > began - SAMPLED:
             LOG.error('%(type)s %(id)s is not in the list but was measured '
                       'at %(at)s; leaving it open',
                       {'type': resource_type, 'id': resource['id'],

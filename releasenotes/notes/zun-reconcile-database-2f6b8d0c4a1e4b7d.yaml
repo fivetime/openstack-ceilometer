@@ -1,0 +1,12 @@
+---
+upgrade:
+  - |
+    ``ceilometer-zun-reconcile`` now lists Zun's database (every container
+    and capsule of every project, through the API) instead of asking each
+    compute host, so a host that is down no longer keeps its deleted
+    objects open. Its credentials must be allowed to list and show the
+    containers and capsules of all projects; if they are not, it fails and
+    ends nothing. It also ends nothing when a page of the list cannot be
+    read, leaves open a resource measured in the last five minutes, and
+    refuses to end more than ``--max-gone`` (20) resources, or more than
+    half of those open, in one run unless given ``--force``.
