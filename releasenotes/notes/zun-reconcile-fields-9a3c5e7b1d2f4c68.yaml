@@ -1,0 +1,6 @@
+---
+other:
+  - |
+    ``ceilometer-zun-reconcile`` asks a Zun that has API version 1.82 for
+    only the uuid and project of each container and capsule, a thousand to
+    a page, instead of whole objects; an older Zun is asked as before.
