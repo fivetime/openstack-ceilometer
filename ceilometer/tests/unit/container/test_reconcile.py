@@ -138,6 +138,17 @@ class ReconcileTest(base.BaseTestCase):
         self.assertEqual(['sampled'], [rid for _, rid, _ in exc.failed])
         self.gnocchi.resource.update.assert_not_called()
 
+    def test_a_measure_covers_its_whole_bucket(self):
+        """Stamped 11:52 in five-minute buckets, it may be of 11:56."""
+        self.gnocchi.metric.get_measures.return_value = [
+            ['2026-10-17T11:52:00+00:00', 300.0, 1.0]]
+        self.open['zun_container'] = [_resource('sampled')]
+
+        exc = self.assertRaises(reconcile.Incomplete, self._run)
+
+        self.assertEqual(['sampled'], [rid for _, rid, _ in exc.failed])
+        self.gnocchi.resource.update.assert_not_called()
+
     def test_too_many_gone_at_once_ends_none(self):
         self.open['zun_container'] = [
             _resource('g%d' % i) for i in range(21)] + [

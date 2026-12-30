@@ -111,8 +111,17 @@ def _open_resources(gnocchi, resource_type, page=1000):
         marker = batch[-1]['id']
 
 
+def _stamp(stamp):
+    return (stamp if isinstance(stamp, datetime.datetime)
+            else timeutils.parse_isotime(str(stamp)))
+
+
 def _last_seen(gnocchi, resource):
-    """The latest measure of any of its metrics, or when it started.
+    """(when it was last seen, until when it may have been measured).
+
+    The first is the latest measure of any of its metrics, or when it
+    started; the second the end of the latest bucket holding a measure,
+    None if it has none.
 
     Never earlier than it started. A measure is stamped with the start of
     its granularity bucket, so a resource created part way into a bucket
@@ -125,7 +134,7 @@ def _last_seen(gnocchi, resource):
     point -- the one a lost delete leaves -- is the likeliest to be still
     waiting. Only resources already found gone are read, so it is cheap.
     """
-    latest = None
+    latest = until = None
     for metric_id in (resource.get('metrics') or {}).values():
         try:
             measures = gnocchi.metric.get_measures(metric_id, refresh=True)
@@ -133,17 +142,21 @@ def _last_seen(gnocchi, resource):
             LOG.debug('no measures for %s: %s', metric_id, exc)
             continue
         if measures:
-            stamp = measures[-1][0]
-            stamp = (stamp if isinstance(stamp, datetime.datetime)
-                     else timeutils.parse_isotime(str(stamp)))
+            stamp = _stamp(measures[-1][0])
             if latest is None or stamp > latest:
                 latest = stamp
+            # A measure may be of any moment in its bucket: stamped 11:50
+            # at a granularity of five minutes, it may be of 11:54.
+            covers = max(_stamp(m[0]) + datetime.timedelta(seconds=m[1])
+                         for m in measures)
+            if until is None or covers > until:
+                until = covers
     if latest is None:
-        return resource['started_at']
+        return resource['started_at'], until
     started = timeutils.parse_isotime(str(resource['started_at']))
     if latest < started:
-        return resource['started_at']
-    return latest.isoformat()
+        return resource['started_at'], until
+    return latest.isoformat(), until
 
 
 def _listed(zun):
@@ -210,10 +223,10 @@ def reconcile(zun, gnocchi, now=None, dry_run=False, max_gone=MAX_GONE,
                        'err': exc})
             failed.append((resource_type, resource['id'], None))
             continue
-        ended_at = _last_seen(gnocchi, resource)
-        if timeutils.parse_isotime(str(ended_at)) > began - SAMPLED:
+        ended_at, until = _last_seen(gnocchi, resource)
+        if until is not None and until > began - SAMPLED:
             LOG.error('%(type)s %(id)s is gone from Zun but was measured '
-                      'at %(at)s; leaving it open',
+                      'at %(at)s or after; leaving it open',
                       {'type': resource_type, 'id': resource['id'],
                        'at': ended_at})
             failed.append((resource_type, resource['id'], ended_at))
