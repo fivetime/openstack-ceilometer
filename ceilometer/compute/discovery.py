@@ -24,6 +24,7 @@ from oslo_config import cfg
 from oslo_log import log
 from oslo_utils import timeutils
 
+from ceilometer.compute import records
 from ceilometer.compute.virt.libvirt import utils as libvirt_utils
 from ceilometer import nova_client
 from ceilometer.polling import plugin_base
@@ -36,7 +37,10 @@ OPTS = [
                          'poll nova to get instances of the compute'),
                         ('libvirt_metadata',
                          'get instances from libvirt metadata but without '
-                         'instance metadata (recommended)')],
+                         'instance metadata (recommended)'),
+                        ('node_records',
+                         'read the records nova-compute keeps on this node '
+                         '(see record_dir); nova is not asked')],
                help="Ceilometer offers many methods to discover the instance "
                     "running on a compute node"),
     cfg.IntOpt('resource_update_interval',
@@ -69,6 +73,23 @@ OPTS = [
                      "memory, disk.device.capacity, disk.device.usage) for "
                      "stopped (SHUTOFF) instances. Only works with the "
                      "'libvirt_metadata' instance discovery method."),
+    cfg.StrOpt('record_dir',
+               help="Directory below which nova-compute keeps, in a "
+                    "directory named as its host, a record of each instance "
+                    "the node holds. This agent reads the one named as its "
+                    "own host, which must be nova-compute's. Only used "
+                    "when 'instance_discovery_method' is set to "
+                    "'node_records'."),
+    cfg.IntOpt('record_max_age',
+               default=3600, min=0,
+               help="How long, in seconds, the records of record_dir are "
+                    "reported from after nova-compute last compared them "
+                    "with the database. Past it nothing of the node is "
+                    "reported: a node cut off from the database may have "
+                    "had its instances evacuated while they still run on "
+                    "it. Longer, and such instances are sampled twice for "
+                    "as long; shorter, and instances go unsampled when "
+                    "nova-compute is down for longer than this."),
     cfg.BoolOpt('fetch_extra_metadata',
                 default=False,
                 help="Whether or not additional instance attributes that "
@@ -109,6 +130,9 @@ class InstanceDiscovery(plugin_base.DiscoveryBase):
         if not self.method:
             self.method = conf.compute.instance_discovery_method
 
+        if self.method == "node_records":
+            # Nothing is asked of nova, nor of keystone to find it.
+            return
         self.nova_cli = nova_client.Client(conf)
         self.expiration_time = conf.compute.resource_update_interval
         self.cache_expiry = conf.compute.resource_cache_expiry
@@ -128,6 +152,8 @@ class InstanceDiscovery(plugin_base.DiscoveryBase):
 
     def discover(self, manager, param=None):
         """Discover resources to monitor."""
+        if self.method == "node_records":
+            return self.discover_node_records(manager)
         if self.method != "libvirt_metadata":
             return self.discover_nova_polling(manager, param=None)
         else:
@@ -324,6 +350,37 @@ class InstanceDiscovery(plugin_base.DiscoveryBase):
             LOG.debug("instance data: %s", instance_data)
             instances.append(NovaLikeServer(**instance_data))
         return instances
+
+    def discover_node_records(self, manager):
+        top = self.conf.compute.record_dir
+        if not top:
+            LOG.warning("No instance is discovered: [compute] record_dir "
+                        "is not set")
+            return []
+        host = self.conf.host
+        try:
+            node, found = records.read(
+                top, host, self.conf.hypervisor_inspector,
+                self.conf.compute.record_max_age,
+                records.boot_id(), records.boottime())
+        except (OSError, records.Unusable) as exc:
+            LOG.warning("No instance of %(host)s is discovered: %(why)s",
+                        {'host': host, 'why': exc})
+            return []
+        send = getattr(manager, 'heartbeat', None)
+        if send is not None:
+            # read: this agent read the records, now. synced, full_synced:
+            # when nova-compute last compared them with the database, as
+            # it said itself; one that stops moving means it is down or
+            # cut off, while the records go on being read for a while.
+            send('nova.records.read.%s' % host,
+                 timeutils.utcnow(with_timezone=True).isoformat())
+            for what in ('synced', 'full_synced'):
+                if node.get(what + '_at'):
+                    send('nova.records.%s.%s' % (what, host),
+                         node[what + '_at'])
+        return [records.server_of(record) for record in found
+                if record.get('vm_state') not in ('deleted', 'error')]
 
     def discover_nova_polling(self, manager, param=None):
         secs_from_last_update = 0

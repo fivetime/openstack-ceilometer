@@ -39,16 +39,13 @@ and named in a warning, never guessed at. Until zun-compute has reconciled
 a directory once there is no ``_node.json`` and nothing is reported.
 """
 
-import json
-import os
-import re
-
 from oslo_config import cfg
 from oslo_log import log
 from oslo_utils import timeutils
 
 from ceilometer.container import discovery
 from ceilometer.container import zun
+from ceilometer import node_records
 from ceilometer.polling import plugin_base
 
 LOG = log.getLogger(__name__)
@@ -61,12 +58,8 @@ OPTS = [
                     'the "zun" namespace. Unset: nothing is read.'),
 ]
 
-SCHEMA = 1
-NODE_FILE = '_node.json'
-
-_RECORD = re.compile(
-    r'^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'
-    r'\.json$')
+SCHEMA = node_records.SCHEMA
+NODE_FILE = node_records.NODE_FILE
 
 #: What a record carries that the entry the API answers with does not.
 _OWN_FIELDS = ('schema', 'recorded_at')
@@ -121,45 +114,15 @@ class CapsuleRecordsDiscovery(_RecordsDiscovery):
     KIND = 'capsule'
 
 
-def _load(path):
-    with open(path) as f:
-        content = json.load(f)
-    if not isinstance(content, dict):
-        raise ValueError('not an object')
-    if content.get('schema') != SCHEMA:
-        raise ValueError('schema %r is not known' % (content.get('schema'),))
-    return content
-
-
 def read(path):
     """(node, entries): what ``_node.json`` says and every record trusted.
 
     Raises if the directory or its ``_node.json`` cannot be read.
     """
-    node = _load(os.path.join(path, NODE_FILE))
-    host = node.get('host')
-    if not host:
-        raise ValueError('%s names no host' % NODE_FILE)
-    entries = []
-    for name in sorted(os.listdir(path)):
-        match = _RECORD.match(name)
-        if not match:
-            continue    # _node.json, a file being written, anything else
-        try:
-            record = _load(os.path.join(path, name))
-            if record.get('uuid') != match.group(1):
-                raise ValueError('it names %r' % (record.get('uuid'),))
-            if record.get('host') != host:
-                raise ValueError('it is of host %r, not %r' % (
-                    record.get('host'), host))
-        except FileNotFoundError:
-            continue    # deleted since the directory was listed
-        except (OSError, ValueError) as exc:
-            LOG.warning('Zun record %(name)s in %(path)s is skipped: '
-                        '%(err)s', {'name': name, 'path': path, 'err': exc})
-            continue
-        entries.append({k: v for k, v in record.items()
-                        if k not in _OWN_FIELDS})
+    node = node_records.node(path)
+    entries = [{k: v for k, v in record.items() if k not in _OWN_FIELDS}
+               for record in node_records.trusted(
+                   path, node['host'], 'Zun', LOG)]
     return node, entries
 
 

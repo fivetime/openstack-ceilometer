@@ -1,0 +1,17 @@
+---
+features:
+  - |
+    Instances can be discovered from records that nova-compute keeps on
+    its node, with ``[compute] instance_discovery_method = node_records``
+    and ``[compute] record_dir``. A compute driver that has no hypervisor
+    definition to read an instance's owner and flavor from writes one file
+    for each instance the node holds; the agent reads them and asks nothing
+    of nova, glance or keystone. The records are reported from only while
+    they are of this boot of the node, of this host and of the configured
+    ``hypervisor_inspector``, and were compared with nova's database no
+    longer ago than ``[compute] record_max_age`` (3600 seconds by default).
+    The agent's heartbeat names ``nova.records.read.<host>``,
+    ``nova.records.synced.<host>`` and ``nova.records.full_synced.<host>``.
+    Compared with discovery from nova's API, a sample no longer carries
+    the image's name, ``image_meta`` holds what nova stored of the image
+    rather than all glance knows of it, and ``task_state`` is empty.
