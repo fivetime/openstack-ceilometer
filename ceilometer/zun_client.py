@@ -31,6 +31,14 @@ SERVICE_OPTS = [
 #: The first Zun API version with GET /v1/hosts/{host}/stats.
 API_VERSION = '1.56'
 
+#: The first with ``fields`` on the lists of containers and capsules, and
+#: the columns reconciling needs beside the uuid, which is always given.
+FIELDS_VERSION = '1.82'
+FIELDS = 'project_id'
+
+#: Objects asked for in one page; Zun's own limit may make it fewer.
+PAGE = 1000
+
 
 class Client:
     """Reads Zun's hosts and what runs on them."""
@@ -44,6 +52,8 @@ class Client:
             region_name=creds.region_name,
             default_microversion=API_VERSION)
         self._prefix = None
+        # Whether Zun lists only the columns asked for; None until asked.
+        self._fields = None
 
     def _url(self, path):
         """A path under Zun's v1 API, however its endpoint was registered.
@@ -83,15 +93,34 @@ class Client:
     def _everything(self, what):
         """Every object of this kind in Zun's database, of every project.
 
+        Only its uuid and project where Zun can list just those (1.82): a
+        whole object costs Zun a row and, for a capsule, a query for its
+        containers, and there may be a million. A Zun that has not that
+        version answers 406 and is asked for whole objects instead.
+
         Raises if any page fails or is not a list: part of a list would
         make what is on the missing pages look deleted.
         """
         objects, marker = [], None
         while True:
-            params = {'all_projects': 1}
+            params = {'all_projects': 1, 'limit': PAGE}
             if marker:
                 params['marker'] = marker
-            page = self.api.get(self._url(what), params=params).json()
+            if self._fields is not False:
+                response = self.api.get(
+                    self._url(what), params=dict(params, fields=FIELDS),
+                    microversion=FIELDS_VERSION, raise_exc=False)
+                if response.status_code == 406 and self._fields is None:
+                    self._fields = False
+                    continue
+                self._fields = True
+            else:
+                response = self.api.get(self._url(what), params=params,
+                                        raise_exc=False)
+            if response.status_code != 200:
+                raise RuntimeError('Zun answered %s listing %s' % (
+                    response.status_code, what))
+            page = response.json()
             if not isinstance(page.get(what), list):
                 raise ValueError('Zun answered for %s without a list' % what)
             objects.extend(page[what])

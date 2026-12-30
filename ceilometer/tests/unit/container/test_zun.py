@@ -90,8 +90,8 @@ class ZunClientTest(base.BaseTestCase):
         self.assertEqual('container', client.api.service_type)
 
 
-    def _objects(self, key, uuids, more):
-        page = mock.Mock()
+    def _objects(self, key, uuids, more, status=200):
+        page = mock.Mock(status_code=status)
         page.json.return_value = {
             key: [{'uuid': u, 'project_id': 'p'} for u in uuids],
             'next': 'http://zun/v1/%s?marker=x' % key if more else None}
@@ -106,8 +106,10 @@ class ZunClientTest(base.BaseTestCase):
                          [c['uuid'] for c in self.client.containers()])
         first, second = self.client.api.get.call_args_list
         self.assertEqual('containers', first.args[0])
-        self.assertEqual({'all_projects': 1}, first.kwargs['params'])
-        self.assertEqual({'all_projects': 1, 'marker': 'b'},
+        self.assertEqual({'all_projects': 1, 'limit': 1000,
+                          'fields': 'project_id'}, first.kwargs['params'])
+        self.assertEqual({'all_projects': 1, 'limit': 1000,
+                          'fields': 'project_id', 'marker': 'b'},
                          second.kwargs['params'])
 
     def test_every_capsule_of_every_project_page_after_page(self):
@@ -118,8 +120,56 @@ class ZunClientTest(base.BaseTestCase):
         self.assertEqual(['a', 'b'],
                          [c['uuid'] for c in self.client.capsules()])
         self.assertEqual('capsules', self.client.api.get.call_args.args[0])
-        self.assertEqual({'all_projects': 1, 'marker': 'a'},
-                         self.client.api.get.call_args.kwargs['params'])
+        self.assertEqual('a',
+                         self.client.api.get.call_args.kwargs['params']
+                         ['marker'])
+
+    def test_only_what_tells_them_apart_is_asked_for(self):
+        """A whole row each, and a capsule's containers, cost a query each.
+
+        Zun 1.82 lists the columns named and nothing else.
+        """
+        self.client.api.get.return_value = self._objects(
+            'capsules', ['a'], more=False)
+
+        self.client.capsules()
+
+        call = self.client.api.get.call_args
+        self.assertEqual('project_id', call.kwargs['params']['fields'])
+        self.assertEqual('1.82', call.kwargs['microversion'])
+
+    def test_a_zun_without_it_is_asked_for_whole_objects(self):
+        """406 says the version is not one it has.
+
+        Before 1.82 the containers list refuses the parameter and the
+        capsules list ignores it, so the version is what is asked.
+        """
+        self.client.api.get.side_effect = [
+            self._objects('containers', [], more=False, status=406),
+            self._objects('containers', ['a', 'b'], more=True),
+            self._objects('containers', ['c'], more=False),
+            self._objects('capsules', ['d'], more=False)]
+
+        self.assertEqual(['a', 'b', 'c'],
+                         [c['uuid'] for c in self.client.containers()])
+        self.assertEqual(['d'], [c['uuid'] for c in self.client.capsules()])
+
+        _, second, third, fourth = self.client.api.get.call_args_list
+        self.assertEqual({'all_projects': 1, 'limit': 1000},
+                         second.kwargs['params'])
+        self.assertEqual({'all_projects': 1, 'limit': 1000, 'marker': 'b'},
+                         third.kwargs['params'])
+        for call in (second, third, fourth):
+            self.assertIsNone(call.kwargs.get('microversion'))
+        self.assertEqual(4, self.client.api.get.call_count)
+
+    def test_any_other_refusal_fails_the_list(self):
+        for status in (400, 403, 500):
+            self.client.api.get.side_effect = None
+            self.client.api.get.return_value = self._objects(
+                'containers', [], more=False, status=status)
+
+            self.assertRaises(RuntimeError, self.client.containers)
 
     def test_a_page_that_fails_fails_the_whole_list(self):
         self.client.api.get.side_effect = [
@@ -129,7 +179,7 @@ class ZunClientTest(base.BaseTestCase):
         self.assertRaises(RuntimeError, self.client.containers)
 
     def test_a_page_without_the_list_is_not_an_empty_list(self):
-        page = mock.Mock()
+        page = mock.Mock(status_code=200)
         page.json.return_value = {'error': 'x'}
         self.client.api.get.return_value = page
 
