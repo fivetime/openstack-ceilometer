@@ -1,0 +1,14 @@
+---
+features:
+  - |
+    A polling agent started with ``--polling-namespaces zun`` on a node that
+    runs zun-compute samples what Zun's containers and capsules hold there
+    (``container.cpu``, ``container.memory``, ``container.disk`` and the
+    same for ``capsule``) from the records zun-compute keeps in a directory
+    on the node, named by the new option ``[zun] record_dir``. It asks
+    nothing of Zun's API or of Keystone, so these go on being sampled while
+    zun-compute is down. Meter names and resource ids are those of the
+    central pollsters, which remain the only source of what was used.
+    The agent's heartbeat gains ``zun.records.read.<host>``, stamped when
+    the directory was read, and ``zun.records.synced.<host>``, stamped with
+    the time zun-compute last reconciled it.

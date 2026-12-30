@@ -25,6 +25,7 @@ import ceilometer.compute.virt.inspector
 import ceilometer.compute.virt.kata.inspector
 import ceilometer.compute.virt.libvirt.utils
 import ceilometer.container.discovery
+import ceilometer.container.records
 import ceilometer.designate_client
 import ceilometer.event.converter
 import ceilometer.image.discovery
@@ -114,7 +115,8 @@ def list_opts():
                          ceilometer.objectstore.swift.SERVICE_OPTS,
                          ceilometer.octavia_client.SERVICE_OPTS,
                          ceilometer.zun_client.SERVICE_OPTS,)),
-        ('zun', ceilometer.container.discovery.OPTS),
+        ('zun', itertools.chain(ceilometer.container.discovery.OPTS,
+                                ceilometer.container.records.OPTS)),
     ]
 
 
