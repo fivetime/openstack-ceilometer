@@ -334,6 +334,9 @@
 - event_type: floatingip.*
   traits:
     <<: *network_traits
+    # Its owner, who need not be who asked for it.
+    project_id:
+      fields: ['payload.floatingip.project_id', 'payload.floatingip.tenant_id', 'ctxt.tenant_id']
     resource_id:
       fields: ['payload.floatingip.id', 'payload.id']
 - event_type: firewall.*

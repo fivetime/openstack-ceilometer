@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    The Gnocchi resource of a floating IP is now created from the
+    ``floatingip.create.end`` notification. It used to start when a poll first
+    saw the floating IP, and one released between two polls was not recorded.
+  - |
+    The ``project_id`` trait of ``floatingip.*`` events is now the project
+    that owns the floating IP rather than the one that made the request.
