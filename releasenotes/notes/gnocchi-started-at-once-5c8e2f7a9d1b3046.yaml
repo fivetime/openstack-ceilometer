@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    The Gnocchi publisher no longer changes ``started_at`` of an existing
+    resource from a sample. A pod that restarted again and again was given a
+    later ``started_at`` each time, and so was metered for too short a time.
+    A sample still sets it on a resource that it creates.
