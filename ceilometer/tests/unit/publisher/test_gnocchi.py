@@ -588,6 +588,31 @@ class PublisherTest(base.BaseTestCase):
             d._extract_resources_from_error(
                 error, fake_batch.call_args[0][1]))
 
+    @mock.patch('ceilometer.publisher.gnocchi.GnocchiPublisher'
+                '._if_not_cached')
+    @mock.patch('ceilometer.publisher.gnocchi.GnocchiPublisher'
+                '.batch_measures')
+    def test_a_sample_does_not_move_when_its_resource_started(
+            self, fake_batch, if_not_cached):
+        pod = sample.Sample(
+            name='k8s.pod.cpu', unit='vcpu', type=sample.TYPE_GAUGE,
+            volume=1, user_id=None, project_id='tenant', source='openstack',
+            timestamp='2027-01-01T15:16:35', resource_id=self.resource_id,
+            resource_metadata={'started_at': '2027-01-01T15:12:31',
+                               'status': 'Running'})
+        d = gnocchi.GnocchiPublisher(self.conf.conf,
+                                     netutils.urlsplit("gnocchi://"))
+        d._already_checked_archive_policies = True
+
+        d.publish_samples([pod])
+        if_not_cached.assert_called_once_with(
+            'k8s_pod', self.resource_id,
+            {'project_id': 'tenant', 'status': 'Running'})
+        # A resource that Gnocchi does not know is created with it.
+        info = fake_batch.call_args[0][1][self.resource_id]
+        self.assertEqual('2027-01-01T15:12:31',
+                         info['creation_extra']['started_at'])
+
     def test_stable_resource_attributes_hash(self):
         url = netutils.urlsplit("gnocchi://")
         publisher = gnocchi.GnocchiPublisher(self.conf.conf, url)

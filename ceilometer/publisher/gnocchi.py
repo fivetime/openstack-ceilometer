@@ -448,7 +448,13 @@ class GnocchiPublisher(publisher.ConfigPublisherBase):
                 # samples then create a missing resource, but never update
                 # an existing one.
                 if rd.metrics[metric_name].get("update_resource", True):
-                    info["resource_extra"].update(sample_extra)
+                    # A resource starts once. What a service says of it later
+                    # can be wrong: Kubernetes forgets all but a container's
+                    # last two runs, so a pod that keeps restarting seems to
+                    # have started later each time.
+                    info["resource_extra"].update(
+                        {k: v for k, v in sample_extra.items()
+                         if k != 'started_at'})
                 measures.setdefault(resource_id, {}).setdefault(
                     metric_name,
                     {"measures": [],
