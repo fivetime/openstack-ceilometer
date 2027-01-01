@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    The load balancer pollsters no longer report a load balancer in
+    ``PENDING_CREATE``. Its sample created the resource in Gnocchi before the
+    load balancer was built, with the time of polling for ``started_at``, and
+    the ``octavia.loadbalancer.create.end`` notification could not correct it.
