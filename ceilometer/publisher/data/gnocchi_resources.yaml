@@ -217,9 +217,11 @@ resources:
     metrics:
       bandwidth:
       ip.floating:
+    event_create: floatingip.create.end
     event_delete: floatingip.delete.end
     event_attributes:
       id: resource_id
+      project_id: project_id
 
   - resource_type: stack
     metrics:
