@@ -11,6 +11,8 @@
 # License for the specific language governing permissions and limitations
 # under the License.
 
+from openstack.load_balancer.v2 import load_balancer as sdk_load_balancer
+
 from ceilometer.load_balancer import discovery
 from ceilometer.load_balancer import octavia
 from ceilometer.polling import manager
@@ -114,3 +116,24 @@ class TestLoadBalancerPollsterUnknownStatus(_BaseTestLBPollster):
             resources=[fakes.LB_UNKNOWN_PROVISIONING_STATUS]))
         self.assertEqual(1, len(samples))
         self.assertEqual(-1, samples[0].volume)
+
+
+class TestLoadBalancerBeingBuilt(_BaseTestLBPollster):
+    """A sample would create the resource before the load balancer exists."""
+
+    def _names(self, pollster):
+        being_built = sdk_load_balancer.LoadBalancer(
+            id='being-built',
+            provisioning_status='PENDING_CREATE',
+            operating_status='OFFLINE')
+        built = fakes.FakeSDKOctaviaClient.default_load_balancers[0]
+        return [s.resource_id for s in pollster(self.CONF).get_samples(
+            self.manager, {}, resources=[being_built, built])], [built.id]
+
+    def test_operating(self):
+        got, want = self._names(octavia.LoadBalancerOperatingStatusPollster)
+        self.assertEqual(want, got)
+
+    def test_provisioning(self):
+        got, want = self._names(octavia.LoadBalancerProvisioningStatusPollster)
+        self.assertEqual(want, got)

@@ -61,6 +61,18 @@ class _BaseLoadBalancerPollster(plugin_base.PollsterBase):
         return {k: getattr(lb, k, None)
                 for k in _BaseLoadBalancerPollster.FIELDS}
 
+    @staticmethod
+    def built(resources):
+        """The load balancers that have been built.
+
+        A sample of one that has not would create its resource in Gnocchi,
+        started at the time of polling, and the create.end notification that
+        tells when it really started would then be ignored as a duplicate.
+        """
+        for lb in resources or []:
+            if (lb.provisioning_status or '').lower() != 'pending_create':
+                yield lb
+
 
 class LoadBalancerOperatingStatusPollster(_BaseLoadBalancerPollster):
     """Pollster for Octavia load balancer operating status."""
@@ -73,7 +85,7 @@ class LoadBalancerOperatingStatusPollster(_BaseLoadBalancerPollster):
         return OPERATING_STATUS.get(status, -1)
 
     def get_samples(self, manager, cache, resources):
-        for lb in resources or []:
+        for lb in self.built(resources):
             LOG.debug("LOAD BALANCER: %s", lb)
             status = self.get_status_id(lb.operating_status)
             if status == -1:
@@ -106,7 +118,7 @@ class LoadBalancerProvisioningStatusPollster(_BaseLoadBalancerPollster):
         return PROVISIONING_STATUS.get(status, -1)
 
     def get_samples(self, manager, cache, resources):
-        for lb in resources or []:
+        for lb in self.built(resources):
             LOG.debug("LOAD BALANCER: %s", lb)
             status = self.get_status_id(lb.provisioning_status)
             if status == -1:
